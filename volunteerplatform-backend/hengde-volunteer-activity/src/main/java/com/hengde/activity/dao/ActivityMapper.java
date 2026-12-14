@@ -13,6 +13,29 @@ import org.apache.ibatis.annotations.Select;
  * @author hengde
  */
 public interface ActivityMapper extends BaseMapper<Activity> {
+    @Select("SELECT * FROM activity WHERE id=#{id} AND is_deleted=0 FOR UPDATE")
+    Activity lockActivity(@Param("id") Long id);
+
+    @Select("SELECT * FROM activity WHERE id=#{id} AND is_deleted=0 FOR SHARE")
+    Activity readForParticipation(@Param("id") Long id);
+
+    @Select("""
+            SELECT EXISTS(SELECT 1 FROM activity_attendance WHERE activity_id=#{id} AND is_deleted=0)
+                OR EXISTS(SELECT 1 FROM activity_backfill WHERE activity_id=#{id} AND is_deleted=0 AND status=0)
+            """)
+    boolean hasAttendanceOrPendingBackfill(@Param("id") Long id);
+
+    @Select("""
+            SELECT EXISTS(SELECT 1 FROM activity_enrollment e JOIN activity_slot s ON s.id=e.slot_id
+             WHERE e.activity_id=#{activityId} AND e.volunteer_id=#{volunteerId}
+               AND e.status IN (0,1) AND e.is_deleted=0 AND s.is_deleted=0 AND s.need_count>0
+               AND s.need_count <= (SELECT COUNT(*) FROM activity_enrollment x
+                 WHERE x.slot_id=s.id AND x.status IN (0,1) AND x.is_deleted=0 AND NOT EXISTS
+                  (SELECT 1 FROM activity_leader l WHERE l.activity_id=s.activity_id
+                   AND l.volunteer_id=x.volunteer_id AND l.is_deleted=0)))
+            """)
+    boolean fullAfterRemoval(@Param("activityId") Long activityId, @Param("volunteerId") Long volunteerId);
+
 
     /**
      * 志愿者端「推荐活动」分页：仅已发布，带出报名人数(enrolled_count) 与有名额标记(has_quota)，
@@ -28,7 +51,7 @@ public interface ActivityMapper extends BaseMapper<Activity> {
      * @param keyword 标题模糊匹配；null 表示不限
      */
     @Select("""
-            SELECT a.id, a.serial_no, a.title, a.cover_image_url, a.location,
+            SELECT a.id, a.serial_no, a.view_count, a.title, a.cover_image_url, a.location,
                    a.start_time, a.end_time, a.enroll_deadline, a.need_audit, a.status,
                    a.enroll_open_volunteer, a.run_status,
                    (SELECT COUNT(*) FROM activity_enrollment e2

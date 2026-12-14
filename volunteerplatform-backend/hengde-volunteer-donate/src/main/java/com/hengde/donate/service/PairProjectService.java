@@ -112,6 +112,7 @@ public class PairProjectService {
      * <p>进行中的项目允许改目标金额——协会核实后调整受助金额是常事；
      * 改小到低于已认捐额也放行，此时进度显示封顶 100%，不去追溯已登记的人。</p>
      */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void update(Long id, PairDTOs.ProjectSave dto) {
         DonatePairProject p = new DonatePairProject();
         apply(p, dto);
@@ -137,6 +138,8 @@ public class PairProjectService {
         if (rows != 1) {
             throw new BusinessException("已结束的项目不能再修改（当前：" + PairFlow.projectLabel(require(id).getStatus()) + "）");
         }
+        markPairedIfFull(id);
+        reopenIfNotFull(id);
     }
 
     /** 上架：草稿 → 进行中（志愿者端从此可见、可登记）。 */
@@ -628,6 +631,8 @@ public class PairProjectService {
         if (part == null || total == null || total.signum() <= 0) {
             return 0;
         }
+        if (part.signum() <= 0) return 0;
+        if (part.compareTo(total) >= 0) return 100;
         int p = part.multiply(BigDecimal.valueOf(100)).divide(total, 0, RoundingMode.DOWN).intValue();
         return Math.min(100, Math.max(0, p));
     }

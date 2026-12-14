@@ -3,6 +3,7 @@ package com.hengde.activity.controller;
 import cn.dev33.satoken.stp.StpUtil;
 import com.hengde.activity.dto.ActivitySummaryDTO;
 import com.hengde.activity.dto.BulkCheckOutDTO;
+import com.hengde.activity.dto.LeaderActivityReviewDTO;
 import com.hengde.activity.dto.LeaderEvaluationDTO;
 import com.hengde.activity.dto.MarkAttendanceDTO;
 import com.hengde.activity.dto.ViolationDTO;
@@ -130,6 +131,13 @@ public class ManagedActivityController {
     public Result<List<ViolationRecordVO>> violations(@PathVariable Long id) {
         activityLeaderService.requireVolunteerLeader(id, StpUtil.getLoginIdAsLong());
         return Result.ok(attendanceService.violationRecords(id));
+    }
+
+    @Operation(summary = "负责人直接评价活动，可同步社区")
+    @PostMapping("/{id}/review")
+    public Result<Void> review(@PathVariable Long id, @RequestBody @Valid LeaderActivityReviewDTO dto) {
+        attendanceService.submitLeaderReview(id, StpUtil.getLoginIdAsLong(), dto);
+        return Result.ok();
     }
 
     @Operation(summary = "负责人评价志愿者")

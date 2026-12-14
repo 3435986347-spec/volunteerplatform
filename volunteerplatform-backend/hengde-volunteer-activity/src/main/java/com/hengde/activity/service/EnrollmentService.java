@@ -276,7 +276,7 @@ public class EnrollmentService {
         sanctionQueryService.assertNotRestricted(volunteerId, SanctionScope.ACTIVITY, "报名");
         LocalDateTime now = LocalDateTime.now();
 
-        Activity activity = activityMapper.selectById(activityId);
+        Activity activity = activityMapper.readForParticipation(activityId);
         if (activity == null || !Integer.valueOf(STATUS_ACTIVITY_PUBLISHED).equals(activity.getStatus())) {
             throw new BusinessException("活动不存在");
         }
@@ -391,7 +391,7 @@ public class EnrollmentService {
         sanctionQueryService.assertNotRestricted(volunteerId, SanctionScope.ACTIVITY, "被补录报名");
         LocalDateTime now = LocalDateTime.now();
 
-        Activity activity = activityMapper.selectById(activityId);
+        Activity activity = activityMapper.readForParticipation(activityId);
         if (activity == null || !Integer.valueOf(STATUS_ACTIVITY_PUBLISHED).equals(activity.getStatus())) {
             throw new BusinessException("活动不存在");
         }
@@ -471,6 +471,7 @@ public class EnrollmentService {
 
     private int doProxyEnroll(Long activityId, List<Long> slotIds, List<Long> targets, Long actorId) {
         // 事务+锁内再校验同组：把 TOCTOU 窗口缩到「再校验 → 提交」的几毫秒内
+        activityMapper.readForParticipation(activityId);
         groupQueryService.requireSameActiveGroup(actorId, targets);
 
         // 处置闸门（V32）：【报名不止 enroll 一个入口】，代报名同样能把人放进活动，
@@ -491,7 +492,7 @@ public class EnrollmentService {
 
         LocalDateTime now = LocalDateTime.now();
 
-        Activity activity = activityMapper.selectById(activityId);
+        Activity activity = activityMapper.readForParticipation(activityId);
         if (activity == null || !Integer.valueOf(STATUS_ACTIVITY_PUBLISHED).equals(activity.getStatus())) {
             throw new BusinessException("活动不存在");
         }
@@ -612,7 +613,7 @@ public class EnrollmentService {
     }
 
     private int doCancel(Long activityId, List<Long> slotIds, Long volunteerId) {
-        Activity activity = activityMapper.selectById(activityId);
+        Activity activity = activityMapper.lockActivity(activityId);
         if (activity == null) {
             throw new BusinessException("活动不存在");
         }
@@ -766,11 +767,10 @@ public class EnrollmentService {
         if (activity.getRequireGender() != null && !activity.getRequireGender().equals(profile.gender())) {
             throw new BusinessException("本活动有性别要求，您不符合报名条件");
         }
-        // 已参加活动「场次」：按不同 activity_id 去重计数（同一活动报多个时间段只算 1 场），
-        // 以「已通过」的报名作为 V1「已参加」的近似口径（V1 无签到/时长闭环）。
+        // 报名门槛以秘书部确认的考勤按活动去重。
         Integer minJoin = activity.getRequireMinJoinCount();
         if (minJoin != null && minJoin > 0) {
-            long joinedCount = enrollmentMapper.countDistinctJoinedActivities(volunteerId, ENROLL_APPROVED);
+            long joinedCount = attendanceMapper.countConfirmedActivities(volunteerId);
             if (joinedCount < minJoin) {
                 throw new BusinessException("已参加活动次数不足（需 ≥ " + minJoin + " 次）");
             }

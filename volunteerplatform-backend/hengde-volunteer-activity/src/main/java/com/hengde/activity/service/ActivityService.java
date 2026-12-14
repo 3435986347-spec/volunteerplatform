@@ -104,6 +104,12 @@ public class ActivityService {
     private VolunteerQueryService volunteerQueryService;
     private SmsNotifyService smsNotifyService;
     private SquadQueryService squadQueryService;
+    private com.hengde.organization.exam.service.TempLeaderQueryService tempLeaderQueryService;
+
+    @Autowired
+    public void setTempLeaderQueryService(com.hengde.organization.exam.service.TempLeaderQueryService service) {
+        this.tempLeaderQueryService = service;
+    }
 
     @Autowired
     public void setSquadQueryService(SquadQueryService squadQueryService) {
@@ -343,7 +349,7 @@ public class ActivityService {
      */
     @Transactional
     public void update(Long id, ActivityUpdateDTO dto) {
-        Activity activity = activityMapper.selectById(id);
+        Activity activity = activityMapper.lockActivity(id);
         if (activity == null || isUnderReview(activity)) {
             // 审核域（待审核/驳回）活动不在常规管理面可达，按 id 也不允许常规修改——避免绕开审核边界
             throw new BusinessException("活动不存在");
@@ -354,6 +360,9 @@ public class ActivityService {
         }
         // 时间段全量替换会让已有报名的 slot_id 失效（详情/审核/导出断链），故有报名记录时禁止修改。
         // 待报名模块落地后改为「按 slot id 增改删 + 仅删无报名的 slot」。
+        if (activityMapper.hasAttendanceOrPendingBackfill(id)) {
+            throw new BusinessException("已有考勤或待审核补录，不能删除或重建场次");
+        }
         if (hasEnrollment(id)) {
             throw new BusinessException("该活动已有报名记录，暂不支持修改（含时间段）");
         }
@@ -369,9 +378,11 @@ public class ActivityService {
         applyDefaults(activity);
         activityMapper.updateById(activity);
         // 报名范围从「指定分队」改回「全平台」时 targetSquadId 是 null，updateById 会跳过它、库里留着旧分队——显式写
+
         activityMapper.update(null, Wrappers.<Activity>lambdaUpdate()
                 .eq(Activity::getId, id)
-                .set(Activity::getTargetSquadId, dto.getTargetSquadId()));
+                .set(Activity::getTargetSquadId, dto.getTargetSquadId())
+                .set(Activity::getCancelDeadline, activity.getCancelDeadline()));
         // updateById 默认跳过 null 字段，无法把 serviceGuarantees 清成 null，故清空场景显式 set null
         if (clearGuarantees) {
             activityMapper.update(null, Wrappers.<Activity>lambdaUpdate()
@@ -389,7 +400,7 @@ public class ActivityService {
      */
     @Transactional
     public void delete(Long id) {
-        Activity activity = activityMapper.selectById(id);
+        Activity activity = activityMapper.lockActivity(id);
         if (activity == null || isUnderReview(activity)) {
             // 审核域活动不走常规删除（属审核侧处置范畴），按 id 也拒绝，保持权限边界
             throw new BusinessException("活动不存在");
@@ -398,6 +409,9 @@ public class ActivityService {
             throw new BusinessException("已结束的活动不可删除");
         }
         // 有报名记录则不可直接删（会断报名数据链路），应改为取消活动
+        if (activityMapper.hasAttendanceOrPendingBackfill(id)) {
+            throw new BusinessException("已有考勤或待审核补录，不能删除或重建场次");
+        }
         if (hasEnrollment(id)) {
             throw new BusinessException("该活动已有报名记录，不可删除，请改为取消活动");
         }
@@ -425,7 +439,7 @@ public class ActivityService {
         if (reason != null && reason.length() > MAX_CANCEL_REASON) {
             throw new BusinessException("取消原因不超过 " + MAX_CANCEL_REASON + " 字");
         }
-        Activity activity = activityMapper.selectById(id);
+        Activity activity = activityMapper.lockActivity(id);
         if (activity == null || isUnderReview(activity)) {
             throw new BusinessException("活动不存在");
         }
@@ -656,6 +670,11 @@ public class ActivityService {
      * {@code enrolledSlotIds}——这位志愿者在本活动报了哪些场次（待审核或已通过）。
      */
     public ActivityVolunteerDetailVO detailForVolunteer(Long id, Long viewerId) {
+        return detailForVolunteer(id, viewerId, true);
+    }
+
+    /** 报名、名单和现场管理也会读取详情补字段，只有打开志愿者详情页计浏览量。 */
+    public ActivityVolunteerDetailVO detailForVolunteer(Long id, Long viewerId, boolean countView) {
         ActivityVolunteerDetailVO vo = detailForVolunteer(id);
         List<Long> enrolledSlotIds = viewerId == null ? List.of()
                 : activityEnrollmentMapper.selectList(Wrappers.<ActivityEnrollment>lambdaQuery()
@@ -666,6 +685,19 @@ public class ActivityService {
                 .stream().map(ActivityEnrollment::getSlotId).toList();
         vo.setEnrolled(!enrolledSlotIds.isEmpty());
         vo.setEnrolledSlotIds(enrolledSlotIds);
+        LocalDateTime open = vo.getEnrollOpenVolunteer();
+        if (viewerId != null && open != null) {
+            if (vo.getEnrollOpenManager() != null && vo.getEnrollOpenManager().isBefore(open)
+                    && volunteerQueryService.filterManagers(List.of(viewerId)).contains(viewerId)) open = vo.getEnrollOpenManager();
+            if (vo.getEnrollOpenLeader() != null && vo.getEnrollOpenLeader().isBefore(open)
+                    && tempLeaderQueryService.filterTempLeaders(List.of(viewerId)).contains(viewerId)) open = vo.getEnrollOpenLeader();
+        }
+        vo.setViewerEnrollOpen(open);
+        if (countView && viewerId != null) {
+            activityMapper.update(null, Wrappers.<Activity>lambdaUpdate()
+                    .eq(Activity::getId, id).eq(Activity::getStatus, STATUS_PUBLISHED)
+                    .setSql("view_count = view_count + 1"));
+        }
         return vo;
     }
 

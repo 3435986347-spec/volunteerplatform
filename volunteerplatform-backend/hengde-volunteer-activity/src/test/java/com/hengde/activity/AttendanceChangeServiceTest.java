@@ -260,10 +260,9 @@ class AttendanceChangeServiceTest {
 
     private Long insertAttendance(LocalDateTime checkIn, LocalDateTime checkOut, int minutes, int points, int pointsStatus) {
         ActivityAttendance att = new ActivityAttendance();
-        att.setActivityId(7001L);
-        // V30：slot_id NOT NULL。本用例只测「考勤变更」逻辑、不涉及真实活动/场次，
-        // 故用与 activityId 同源的合成场次 id（表上无外键，语义与该用例的 7001L 活动一致）。
-        att.setSlotId(7101L);
+        Long activityId = insertRealActivity(checkIn, checkOut);
+        att.setActivityId(activityId);
+        att.setSlotId(insertRealSlot(activityId, "积分调整场", checkIn, checkOut));
         att.setVolunteerId(8001L + VOLUNTEER_SEQ.incrementAndGet());
         att.setCheckInTime(checkIn);
         att.setCheckOutTime(checkOut);

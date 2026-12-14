@@ -91,11 +91,11 @@ public class WechatPaymentGateway implements PaymentGateway {
     public QueryResult query(String outTradeNo) {
         requireEnabled();
         try {
-            WxPayOrderQueryV3Result r = client().queryOrderV3(outTradeNo, null);
+            WxPayOrderQueryV3Result r = client().queryOrderV3(null, outTradeNo);
             if (r == null) {
                 return QueryResult.notFound();
             }
-            boolean paid = "SUCCESS".equalsIgnoreCase(r.getTradeState());
+            boolean paid = "SUCCESS".equalsIgnoreCase(r.getTradeState()) || "REFUND".equalsIgnoreCase(r.getTradeState());
             Integer total = r.getAmount() == null ? null : r.getAmount().getTotal();
             return new QueryResult(true, paid, r.getTransactionId(), total,
                     parseTime(r.getSuccessTime()), r.toString());
@@ -138,6 +138,15 @@ public class WechatPaymentGateway implements PaymentGateway {
 
     @Override
     public CallbackResult verifyAndDecrypt(CallbackHeaders headers, String body) {
+        SignatureHeader sh = signature(headers);
+        try {
+            return parsePayment(body, sh);
+        } catch (WxPayException e) {
+            throw new PaymentException("支付回调验签或解密失败：" + e.getMessage(), e);
+        }
+    }
+
+    private SignatureHeader signature(CallbackHeaders headers) {
         requireEnabled();
         if (headers == null || !StringUtils.hasText(headers.signature()) || !StringUtils.hasText(headers.serial())) {
             throw new PaymentException("回调缺少验签头");
@@ -147,27 +156,34 @@ public class WechatPaymentGateway implements PaymentGateway {
         sh.setSignature(headers.signature());
         sh.setTimeStamp(headers.timestamp());
         sh.setNonce(headers.nonce());
-        // 支付通知与退款通知的报文结构不同，先按支付解，解不出来再按退款解——
-        // 两个入口（/pay 与 /refund）本就分开，这里只是兜住投递串了口的情况
+        return sh;
+    }
+
+    private CallbackResult parsePayment(String body, SignatureHeader sh) throws WxPayException {
+        WxPayNotifyV3Result pay = client().parseOrderNotifyV3Result(body, sh);
+        WxPayNotifyV3Result.DecryptNotifyResult d = pay.getResult();
+        if (d == null || !StringUtils.hasText(d.getTradeState())) throw new PaymentException("非支付通知");
+        return new CallbackResult(CallbackResult.KIND_PAY, d.getOutTradeNo(), d.getTransactionId(),
+                null, null, "SUCCESS".equalsIgnoreCase(d.getTradeState()),
+                d.getAmount() == null ? null : d.getAmount().getTotal(),
+                parseTime(d.getSuccessTime()),
+                d.getPayer() == null ? null : d.getPayer().getOpenid(), body);
+    }
+
+    @Override
+    public CallbackResult verifyRefund(CallbackHeaders headers, String body) {
+        SignatureHeader sh = signature(headers);
         try {
-            WxPayNotifyV3Result pay = client().parseOrderNotifyV3Result(body, sh);
-            WxPayNotifyV3Result.DecryptNotifyResult d = pay.getResult();
-            return new CallbackResult(CallbackResult.KIND_PAY, d.getOutTradeNo(), d.getTransactionId(),
-                    null, null, "SUCCESS".equalsIgnoreCase(d.getTradeState()),
-                    d.getAmount() == null ? null : d.getAmount().getTotal(),
-                    parseTime(d.getSuccessTime()),
-                    d.getPayer() == null ? null : d.getPayer().getOpenid(), body);
-        } catch (WxPayException payFailure) {
-            try {
-                WxPayRefundNotifyV3Result refund = client().parseRefundNotifyV3Result(body, sh);
-                WxPayRefundNotifyV3Result.DecryptNotifyResult d = refund.getResult();
-                return new CallbackResult(CallbackResult.KIND_REFUND, d.getOutTradeNo(), d.getTransactionId(),
-                        d.getOutRefundNo(), d.getRefundId(), "SUCCESS".equalsIgnoreCase(d.getRefundStatus()),
-                        d.getAmount() == null ? null : d.getAmount().getRefund(),
-                        parseTime(d.getSuccessTime()), null, body);
-            } catch (WxPayException refundFailure) {
-                throw new PaymentException("回调验签或解密失败：" + payFailure.getMessage(), payFailure);
-            }
+            WxPayRefundNotifyV3Result refund = client().parseRefundNotifyV3Result(body, sh);
+            WxPayRefundNotifyV3Result.DecryptNotifyResult d = refund.getResult();
+            if (d == null || !StringUtils.hasText(d.getOutRefundNo())
+                    || !StringUtils.hasText(d.getRefundStatus())) throw new PaymentException("非退款通知");
+            return new CallbackResult(CallbackResult.KIND_REFUND, d.getOutTradeNo(), d.getTransactionId(),
+                    d.getOutRefundNo(), d.getRefundId(), "SUCCESS".equalsIgnoreCase(d.getRefundStatus()),
+                    d.getAmount() == null ? null : d.getAmount().getRefund(),
+                    parseTime(d.getSuccessTime()), null, body);
+        } catch (WxPayException refundFailure) {
+            throw new PaymentException("退款回调验签或解密失败：" + refundFailure.getMessage(), refundFailure);
         }
     }
 

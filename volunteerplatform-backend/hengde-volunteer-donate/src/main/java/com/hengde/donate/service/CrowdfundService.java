@@ -141,12 +141,19 @@ public class CrowdfundService {
             }
             status = tab;
         }
-        IPage<DonateCrowdfund> page = crowdfundMapper.selectPage(query.toPage(),
-                Wrappers.<DonateCrowdfund>lambdaQuery()
-                        .ne(DonateCrowdfund::getStatus, PairFlow.CROWDFUND_DRAFT)
-                        .eq(status != null, DonateCrowdfund::getStatus, status)
-                        .orderByDesc(DonateCrowdfund::getId));
-        return withDonors(PageResult.of(page.convert(c -> toVO(c, false))));
+        LocalDateTime now = LocalDateTime.now();
+        var filter = Wrappers.<DonateCrowdfund>lambdaQuery()
+                .ne(DonateCrowdfund::getStatus, PairFlow.CROWDFUND_DRAFT);
+        if (Integer.valueOf(PairFlow.CROWDFUND_OPEN).equals(status)) {
+            filter.eq(DonateCrowdfund::getStatus, PairFlow.CROWDFUND_OPEN)
+                    .and(q -> q.isNull(DonateCrowdfund::getStartTime).or().le(DonateCrowdfund::getStartTime, now))
+                    .and(q -> q.isNull(DonateCrowdfund::getEndTime).or().gt(DonateCrowdfund::getEndTime, now));
+        } else if (Integer.valueOf(PairFlow.CROWDFUND_ENDED).equals(status)) {
+            filter.and(q -> q.eq(DonateCrowdfund::getStatus, PairFlow.CROWDFUND_ENDED)
+                    .or().le(DonateCrowdfund::getEndTime, now));
+        }
+        IPage<DonateCrowdfund> page = crowdfundMapper.selectPage(query.toPage(), filter.orderByDesc(DonateCrowdfund::getId));
+        return withDonors(PageResult.of(page.convert(c -> publicView(c, false, now))));
     }
 
     public PairVOs.Crowdfund detailForVolunteer(Long id) {
@@ -154,7 +161,17 @@ public class CrowdfundService {
         if (c == null || Objects.equals(c.getStatus(), PairFlow.CROWDFUND_DRAFT)) {
             throw new BusinessException("项目不存在");
         }
-        return withDonor(toVO(c, true));
+        return withDonor(publicView(c, true, LocalDateTime.now()));
+    }
+
+    private static PairVOs.Crowdfund publicView(DonateCrowdfund c, boolean detail, LocalDateTime now) {
+        var vo = toVO(c, detail);
+        if (Integer.valueOf(PairFlow.CROWDFUND_OPEN).equals(c.getStatus())) {
+            if (c.getEndTime() != null && !now.isBefore(c.getEndTime())) vo.setStatus(PairFlow.CROWDFUND_ENDED);
+            else if (c.getStartTime() != null && now.isBefore(c.getStartTime())) vo.setStatus(PairFlow.CROWDFUND_UPCOMING);
+            vo.setStatusLabel(PairFlow.crowdfundLabel(vo.getStatus()));
+        }
+        return vo;
     }
 
     /** 捐款人数：已到账的捐款去重现算，一页一次查（不逐条查）。 */

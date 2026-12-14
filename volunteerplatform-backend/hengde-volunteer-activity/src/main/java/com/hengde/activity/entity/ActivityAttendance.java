@@ -88,6 +88,8 @@ public class ActivityAttendance extends BaseEntity {
 
     /** 志愿者评价留言（第2批） */
     private String volComment;
+    private String volMediaUrls;
+    private Long volSocialPostId;
 
     /** 秘书部确认 0待确认/1已确认 */
     private Integer secretaryStatus;

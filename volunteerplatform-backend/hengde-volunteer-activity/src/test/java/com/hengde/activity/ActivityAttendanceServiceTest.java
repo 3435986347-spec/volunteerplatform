@@ -133,6 +133,8 @@ class ActivityAttendanceServiceTest {
         assertEquals(1, after.getSecretaryStatus());
         assertEquals(1, after.getPointsStatus());
         assertEquals(100, after.getPointsAward());
+        assertThrows(BusinessException.class, () -> attendanceService.markAttendStatus(aid, slotOf(aid, vid), vid, 2, 100L));
+        assertEquals(after.getServiceMinutes(), findAtt(aid, vid).getServiceMinutes());
     }
 
     @Test
@@ -578,6 +580,22 @@ class ActivityAttendanceServiceTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> attendanceService.confirmHome(aid, slotOf(aid, vid), vid, ACT_LAT.add(BigDecimal.valueOf(360)), ACT_LNG, null));
         assertTrue(ex.getMessage().contains("坐标"));
+    }
+
+    @Test
+    void leaderCanReviewWithoutEnrollmentButOtherVolunteersCannot() {
+        Long id = insertEndedActivity();
+        Long manager = insertManagerVolunteer();
+        var review = new com.hengde.activity.dto.LeaderActivityReviewDTO();
+        review.setActivityScore(4);
+        review.setComment("布置合理");
+        assertThrows(BusinessException.class, () -> attendanceService.submitLeaderReview(id, manager, review));
+        leaderService.assign(id, 1, manager, 100L);
+        attendanceService.submitLeaderReview(id, manager, review);
+        assertEquals("布置合理", leaderService.listForAdmin(id).get(0).getReviewComment());
+        assertEquals(4, leaderService.listForAdmin(id).get(0).getReviewScore());
+        assertNull(leaderService.list(id).get(0).getReviewComment());
+        assertNull(findAtt(id, manager));
     }
 
     @Test

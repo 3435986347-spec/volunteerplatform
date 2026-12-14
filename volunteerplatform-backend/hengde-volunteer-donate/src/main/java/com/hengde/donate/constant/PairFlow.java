@@ -49,6 +49,7 @@ public final class PairFlow {
     public static final int CROWDFUND_DRAFT = 0;
     public static final int CROWDFUND_OPEN = 1;
     public static final int CROWDFUND_ENDED = 2;
+    public static final int CROWDFUND_UPCOMING = 3; // 仅志愿者端展示，库中仍为 OPEN
 
     public static String projectLabel(Integer s) {
         if (s == null) {
@@ -99,6 +100,7 @@ public final class PairFlow {
             case CROWDFUND_DRAFT -> "草稿";
             case CROWDFUND_OPEN -> "进行中";
             case CROWDFUND_ENDED -> "已结束";
+            case CROWDFUND_UPCOMING -> "未开始";
             default -> "未知";
         };
     }

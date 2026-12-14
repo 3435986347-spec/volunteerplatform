@@ -128,9 +128,9 @@ public class ActivityBackfillService {
         if (requesterId == null) {
             throw new BusinessException("操作人不能为空");
         }
-        Activity activity = activityMapper.selectById(activityId);
+        Activity activity = activityMapper.readForParticipation(activityId);
         // 审核域（待审核 4/驳回 5）活动不可补录——否则知道 id 的组织部能给未上线/已驳回活动落服务记录与积分
-        if (activity == null || ActivityStatus.isUnderReview(activity.getStatus())) {
+        if (activity == null || Integer.valueOf(ActivityStatus.CANCELLED).equals(activity.getStatus()) || ActivityStatus.isUnderReview(activity.getStatus())) {
             throw new BusinessException("活动不存在");
         }
         VolunteerBackfillView v = volunteerQueryService.findForBackfill(dto.getIdCard(), dto.getPhone(), dto.getName());
@@ -236,9 +236,9 @@ public class ActivityBackfillService {
         if (hasAttendance(bf.getActivityId(), bf.getSlotId(), bf.getVolunteerId())) {
             throw new BusinessException("该志愿者已有该活动的考勤记录，补录冲突");
         }
-        Activity activity = activityMapper.selectById(bf.getActivityId());
+        Activity activity = activityMapper.readForParticipation(bf.getActivityId());
         // 落账前再查一次（防 request→approve 之间活动状态变化）：审核域活动一律拒绝落账
-        if (activity == null || ActivityStatus.isUnderReview(activity.getStatus())) {
+        if (activity == null || Integer.valueOf(ActivityStatus.CANCELLED).equals(activity.getStatus()) || ActivityStatus.isUnderReview(activity.getStatus())) {
             throw new BusinessException("活动不存在");
         }
         // V30：考勤按场次，slot_id NOT NULL，故场次必须存在才能落账。
@@ -285,8 +285,10 @@ public class ActivityBackfillService {
         // 补录落的考勤【直接就是已确认态】，走不到 ServiceRecordService#secretaryConfirm，
         // 因此必须在这里补发同一个事件，否则补录进来的志愿者永远拿不到电子证书
         // （xlsx Row 36「参加完活动后自动生成」并不区分是正常签到还是后台补录）。
-        eventPublisher.publishEvent(new AttendanceConfirmedEvent(
-                att.getId(), att.getActivityId(), att.getSlotId(), att.getVolunteerId()));
+        if (!Integer.valueOf(1).equals(activity.getIsHistorical())) {
+            eventPublisher.publishEvent(new AttendanceConfirmedEvent(
+                    att.getId(), att.getActivityId(), att.getSlotId(), att.getVolunteerId()));
+        }
     }
 
     /**

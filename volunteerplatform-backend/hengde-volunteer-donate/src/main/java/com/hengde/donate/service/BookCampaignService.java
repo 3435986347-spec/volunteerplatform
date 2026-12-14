@@ -76,6 +76,8 @@ public class BookCampaignService {
         validate(dto);
         int rows = campaignMapper.update(null, Wrappers.<DonateCampaign>lambdaUpdate()
                 .eq(DonateCampaign::getId, id)
+                .ne(!StringUtils.hasText(dto.getRecvPhone()) || !StringUtils.hasText(dto.getRecvAddress()),
+                        DonateCampaign::getStatus, DonateFlow.CAMPAIGN_PUBLISHED)
                 .set(DonateCampaign::getTitle, dto.getTitle().trim())
                 .set(DonateCampaign::getCoverUrl, dto.getCoverUrl())
                 .set(DonateCampaign::getDetail, dto.getDetail())
@@ -86,7 +88,7 @@ public class BookCampaignService {
                 .set(DonateCampaign::getStatsDeadline, dto.getStatsDeadline())
                 .set(DonateCampaign::getUpdateTime, LocalDateTime.now()));
         if (rows != 1) {
-            throw new BusinessException("活动不存在");
+            throw new BusinessException("活动不存在或已发布活动缺少收件电话和地址");
         }
     }
 

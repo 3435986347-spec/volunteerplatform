@@ -132,7 +132,7 @@ public class DonateTrackService {
                 continue;
             }
             if (s.getShipTime() != null && s.getShipTime().isBefore(now.minusDays(properties.getTrackMaxDays()))) {
-                shipmentMapper.touchTrackQuery(id, now, 1);
+                shipmentMapper.retireTrack(id, now);
                 log.info("运单 {} 寄出超过 {} 天仍未到终态，停止轮询", id, properties.getTrackMaxDays());
                 continue;
             }
@@ -161,15 +161,21 @@ public class DonateTrackService {
         boolean pushed = s.getSubscribeStatus() != null && s.getSubscribeStatus() == DonateFlow.SUBSCRIBE_ACTIVE
                 && pushClient.enabled();
         if (done || ((fresh || pushed) && !force)) {
-            return snapshot(s, true, false, null);
+            return storedSnapshot(s);
         }
-        boolean ok = query(s, now);
-        DonateShipment reloaded = shipmentMapper.selectById(s.getId());
-        return snapshot(reloaded, true, !ok, ok ? null : "物流查询暂时不可用，显示的是上次的结果");
+        query(s, now);
+        // 并发时本次查询可能并未写入，按最终保存的快照决定是否提示过期。
+        return storedSnapshot(shipmentMapper.selectById(s.getId()));
     }
 
-    /** 查一次并落快照；失败只记查询时间、保留旧快照。返回是否成功。 */
-    private boolean query(DonateShipment s, LocalDateTime now) {
+    private DonateFlowVOs.Track storedSnapshot(DonateShipment s) {
+        if (s == null) throw new BusinessException("运单不存在");
+        boolean stale = Integer.valueOf(1).equals(s.getTrackStale());
+        return snapshot(s, true, stale, stale ? "物流查询暂时不可用，显示的是上次的结果" : null);
+    }
+
+    /** 查一次并落快照；失败记查询时间和过期标志，保留旧快照。 */
+    private void query(DonateShipment s, LocalDateTime now) {
         String phone = phoneFor(s);
         boolean stopByStatus = s.getStatus() != null && s.getStatus() != DonateFlow.SHIPMENT_SHIPPED;
         try {
@@ -178,11 +184,9 @@ public class DonateTrackService {
             boolean terminal = r.state() != null && TERMINAL_STATES.contains(r.state());
             shipmentMapper.updateTrack(s.getId(), r.state(), latest == null ? null : truncate(latest.context()),
                     latest == null ? null : latest.time(), toJson(r.nodes()), now, (terminal || stopByStatus) ? 1 : 0);
-            return true;
         } catch (LogisticsClient.LogisticsException e) {
             log.warn("运单 {} 物流查询失败：{}", s.getId(), e.getMessage());
             shipmentMapper.touchTrackQuery(s.getId(), now, stopByStatus ? 1 : 0);
-            return false;
         }
     }
 

@@ -115,7 +115,7 @@ public class MallGoodsService {
         if (dto.getSpecs() == null || dto.getSpecs().isEmpty()) {
             throw new BusinessException("请至少填写一个规格（库存与所需积分都挂在规格上）");
         }
-        couponService.requireExists(dto.getRequireCouponId());
+        couponService.requireCompatible(dto.getRequireCouponId(), null);
         Delivery delivery = normalizeDelivery(dto, ADMIN_IMAGE_DIR);
         MallGoods goods = new MallGoods();
         goods.setName(dto.getName());
@@ -194,7 +194,7 @@ public class MallGoodsService {
             throw new BusinessException("请填写商品名称");
         }
         if (sponsorScope == null) {
-            couponService.requireExists(values.getRequireCouponId());
+            couponService.requireCompatible(values.getRequireCouponId(), id);
         }
         // 原样保留的兑换二维码不再按目录校验：企业传在 enterprise/ 下的码，后台改别的字段时会原样带回来
         MallGoods existing = goodsMapper.selectById(id);
@@ -258,6 +258,7 @@ public class MallGoodsService {
     private void replaceSpecs(Long goodsId, List<MallGoodsSpecDTO> specs) {
         Set<String> names = new HashSet<>();
         for (MallGoodsSpecDTO dto : specs) {
+            if (dto == null) throw new BusinessException("商品规格不能为空");
             if (!names.add(dto.getName())) {
                 throw new BusinessException("规格名重复：" + dto.getName());
             }
@@ -288,9 +289,10 @@ public class MallGoodsService {
             row.setStock(dto.getStock());
             row.setSort(dto.getSort() == null ? order : dto.getSort());
             if (dto.getId() != null && byId.containsKey(dto.getId())) {
+                if (!kept.add(dto.getId())) throw new BusinessException("规格编号重复：" + dto.getId());
                 row.setId(dto.getId());
                 specMapper.updateById(row);
-                kept.add(dto.getId());
+
             } else if (dto.getId() != null) {
                 throw new BusinessException("规格不属于该商品：" + dto.getId());
             } else {
@@ -614,7 +616,8 @@ public class MallGoodsService {
     }
 
     private void requirePending(Long id) {
-        MallGoods goods = id == null ? null : goodsMapper.selectByIdForShare(id);
+        MallGoods goods = id == null ? null : goodsMapper.selectOne(Wrappers.<MallGoods>lambdaQuery()
+                .eq(MallGoods::getId, id).last("FOR UPDATE"));
         if (goods == null) {
             throw new BusinessException("商品不存在");
         }

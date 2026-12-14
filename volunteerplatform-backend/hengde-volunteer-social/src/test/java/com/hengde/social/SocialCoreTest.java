@@ -85,6 +85,21 @@ class SocialCoreTest extends SocialTestSupport {
     }
 
     @Test
+    void activityReviewMediaAndOptionalSync() {
+        Long author = member();
+        List<String> photos = images(2);
+        var local = postService.save(author, null, "助学", "第一次", photos, null, false);
+        assertEquals(photos, mediaService.fromJson(local.mediaJson()));
+        assertEquals(null, local.postId());
+        var shared = postService.save(author, null, "助学", "第一次", photos, null, true);
+        assertEquals(photos, postService.detail(author, shared.postId()).getMediaUrls());
+        var edited = postService.save(author, shared.postId(), "助学", "第二次", null, null, true);
+        assertEquals(shared.postId(), edited.postId());
+        assertEquals("【助学】第二次", postService.detail(author, edited.postId()).getContent());
+        assertMessage("先通过小程序上传", () -> postService.save(author, null, "助学", "", List.of("foreign"), null, false));
+    }
+
+    @Test
     void publish_validatesMedia() {
         Long me = member();
         assertMessage("写点什么", () -> postService.publish(me, text("  ")));

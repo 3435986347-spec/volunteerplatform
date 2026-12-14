@@ -122,6 +122,7 @@ public class ActivityChangeService {
         String oldValue = snapshotOldValue(att, changeType);   // 同时校验 changeType 合法
         validateNewValue(changeType, newValue);
         // 改积分只允许在积分「已发放」后申请：否则后续 grantPoints() 仍会按公式重算并覆盖掉本次修正（CAS 要求 points_status=未发放）。
+        if (Integer.valueOf(CHANGE_POINTS).equals(changeType)) requirePointEligible(att);
         if (Integer.valueOf(CHANGE_POINTS).equals(changeType)
                 && !Integer.valueOf(POINTS_GRANTED).equals(att.getPointsStatus())) {
             throw new BusinessException("积分尚未发放，无法申请修改积分");
@@ -264,7 +265,15 @@ public class ActivityChangeService {
      * <p>流水的 {@code sourceId} 用<b>变更申请 id</b> 而非考勤 id——同一条考勤可被多次修正，
      * 用考勤 id 会撞 {@code uk_source} 唯一约束导致第二次修正入账失败。</p>
      */
+    private void requirePointEligible(ActivityAttendance att) {
+        Activity a = activityMapper.selectById(att.getActivityId());
+        if (a == null || Integer.valueOf(1).equals(a.getIsHistorical())) {
+            throw new BusinessException("历史活动仅记录服务时长，不能修改积分");
+        }
+    }
+
     private void applyPointsChange(ActivityAttendanceChange ch, ActivityAttendance att, Long auditorId) {
+        requirePointEligible(att);
         int oldAward = att.getPointsAward() == null ? 0 : att.getPointsAward();
         int newAward = parsePoints(ch.getNewValue());
         att.setPointsAward(newAward);

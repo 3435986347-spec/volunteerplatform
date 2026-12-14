@@ -17,6 +17,8 @@ import java.time.LocalDateTime;
 @EqualsAndHashCode(callSuper = true)
 public class RecommendActivityVO extends ActivityListVO {
 
+    private Long viewCount;
+
     /** 报名人数：各场已占名额加总，一人报两场算两次，现场负责人不算（XH56），与 needCount 同口径 */
     private Long enrolledCount;
 

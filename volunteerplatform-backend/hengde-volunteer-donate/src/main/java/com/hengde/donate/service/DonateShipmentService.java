@@ -183,6 +183,7 @@ public class DonateShipmentService {
         }
         List<DonateItem> items = new ArrayList<>();
         for (DonateItemInputDTO in : dto.getItems()) {
+            if (in == null) throw new BusinessException("物资项不能为空");
             items.add(newItem(s, in, DonateFlow.ITEM_PENDING, null));
         }
         items.forEach(itemMapper::insert);
@@ -316,7 +317,7 @@ public class DonateShipmentService {
                 .eq(status != null, DonateShipment::getStatus, status)
                 .eq(returnStatus != null, DonateShipment::getReturnStatus, returnStatus)
                 .eq(StringUtils.hasText(expressNo), DonateShipment::getExpressNo,
-                        expressNo == null ? null : normalizeExpressNo(expressNo))
+                        !StringUtils.hasText(expressNo) ? null : normalizeExpressNo(expressNo))
                 .like(StringUtils.hasText(donorName), DonateShipment::getDonorName, donorName)
                 .orderByDesc(DonateShipment::getId));
         return toPage(page, true);
@@ -381,6 +382,7 @@ public class DonateShipmentService {
         Map<Long, ShipmentCheckDTO.ItemResult> byItem = new HashMap<>();
         boolean anyRejected = false;
         for (ShipmentCheckDTO.ItemResult r : dto.getResults()) {
+            if (r == null) throw new BusinessException("核对项不能为空");
             if (byItem.put(r.getItemId(), r) != null) {
                 throw new BusinessException("同一件物资不能判两次：" + r.getItemId());
             }
@@ -516,12 +518,21 @@ public class DonateShipmentService {
      * 后台单独减少物资（逻辑删除）。<b>装了箱、送达了、已寄回的不能删</b>——那等于抹掉一件真实发生过的流转；
      * 条件写进删除语句的 WHERE。删掉的若是最后一件不合格物资，退回流程也随之撤销。
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void removeItem(Long itemId, Long adminId) {
         requireAdmin(adminId);
         DonateItem item = itemId == null ? null : itemMapper.selectById(itemId);
         if (item == null) {
             throw new BusinessException("物资不存在");
+        }
+        DonateShipment shipment = shipmentMapper.selectHeadForUpdate(item.getShipmentId());
+        if (shipment == null) throw new BusinessException("包裹不存在");
+        item = itemMapper.selectById(itemId);
+        if (item == null) throw new BusinessException("物资不存在");
+        if ((item.getStatus() == DonateFlow.ITEM_PENDING || item.getStatus() == DonateFlow.ITEM_ARRIVED)
+                && itemMapper.selectCount(Wrappers.<DonateItem>lambdaQuery()
+                .eq(DonateItem::getShipmentId, item.getShipmentId())) <= 1) {
+            throw new BusinessException("核对前请至少保留一项物资，可先补录再移除原项");
         }
         int rows = itemMapper.delete(Wrappers.<DonateItem>lambdaQuery()
                 .eq(DonateItem::getId, itemId)
@@ -555,6 +566,8 @@ public class DonateShipmentService {
             if (stillQualified == 0 && ref != null) {
                 eventPublisher.publishEvent(new DonationCertRevokedEvent(ref, item.getDonorVolunteerId(),
                         "合格物资已被机构移除：" + item.getName()));
+            } else if (ref != null) {
+                eventPublisher.publishEvent(new DonationCertifiableEvent(ref, item.getDonorVolunteerId()));
             }
         }
     }

@@ -62,6 +62,45 @@ class SocialApiFlowTest {
     private CryptoUtil cryptoUtil;
 
     @Test
+    void leaderActivityReviewWithoutEnrollment_canKeepPrivateOrSyncOnce() throws Exception {
+        ApiStressClient c = new ApiStressClient(port);
+        String admin = c.adminLogin(adminUser, adminPass);
+        String tag = Long.toString(System.nanoTime(), 36);
+        String leader = verified(c, "leader-" + tag);
+        long manager = idOf(c, leader);
+        jdbc.update("UPDATE volunteer SET manager_flag=1 WHERE id=?", manager);
+        String start = java.time.LocalDate.now().plusDays(1) + " 09:00:00";
+        String end = java.time.LocalDate.now().plusDays(1) + " 11:00:00";
+        long id = ok(c.post("/a/activity/activities", admin, Map.of(
+                "title", "活动评价-" + tag, "location", "公益书屋", "startTime", start, "endTime", end,
+                "slots", List.of(Map.of("projectName", "整理", "startTime", start, "endTime", end, "needCount", 3))),
+                "发布")).dataAsLong();
+        String leaders = "/a/activity/activities/" + id + "/leaders";
+        String review = "/v/activity/managed-activities/" + id + "/review";
+        ok(c.post(leaders, admin, Map.of("leaderType", 1, "refId", manager), "未报名的管理团队成员任负责人"));
+        jdbc.update("UPDATE activity SET run_status=2 WHERE id=?", id);
+        String photo = new ObjectMapper().readTree(upload("/v/files/social-image", leader, "review.png", PNG)
+                .body()).get("data").get("url").asText();
+        Map<String, Object> body = new java.util.HashMap<>(Map.of("activityScore", 4, "comment", "本地评价-" + tag,
+                "imageUrls", List.of(photo), "syncCommunity", false));
+        ok(c.post(review, leader, body, "仅后台"));
+        JsonNode row = ok(c.get(leaders, admin, "后台读取评价")).data().get(0);
+        assertEquals(4, row.get("reviewScore").asInt());
+        assertTrue(row.get("reviewMediaUrls").asText().contains(photo));
+        assertTrue(!row.hasNonNull("reviewSocialPostId"));
+        body.put("syncCommunity", true);
+        ok(c.post(review, leader, body, "同步社区"));
+        long postId = ok(c.get(leaders, admin, "核对社区关联")).data().get(0).get("reviewSocialPostId").asLong();
+        assertTrue(postId > 0);
+        body.put("comment", "修改后的评价-" + tag);
+        ok(c.post(review, leader, body, "更新同步帖"));
+        assertEquals(postId, ok(c.get(leaders, admin, "同一评价不重复发帖")).data().get(0).get("reviewSocialPostId").asLong());
+        assertTrue(ok(c.get("/v/social/posts/" + postId, leader, "读取社区帖")).data().get("content")
+                .asText().contains("修改后的评价-" + tag));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM activity_attendance WHERE activity_id=?", Integer.class, id));
+    }
+
+    @Test
     void postsInteractionsProfilesAndOfficialDepartments() throws Exception {
         ApiStressClient c = new ApiStressClient(port);
         ApiStressClient neg = new ApiStressClient(port);

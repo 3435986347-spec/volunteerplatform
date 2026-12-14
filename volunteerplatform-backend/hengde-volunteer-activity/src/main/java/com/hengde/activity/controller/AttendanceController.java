@@ -66,11 +66,11 @@ public class AttendanceController {
         return Result.ok();
     }
 
-    @Operation(summary = "评价活动与负责人（活动评分/负责人评分/评论）")
+    @Operation(summary = "评价活动与负责人（活动评分/负责人评分/评论/媒体，可同步社区）")
     @PostMapping("/activities/{id}/review")
     public Result<Void> review(@PathVariable Long id, @RequestBody @Valid ActivityReviewDTO dto) {
         attendanceService.submitReview(id, dto.getSlotId(), StpUtil.getLoginIdAsLong(), dto.getActivityScore(),
-                dto.getLeaderScore(), dto.getComment());
+                dto.getLeaderScore(), dto.getComment(), dto.getImageUrls(), dto.getVideoUrl(), dto.isSyncCommunity());
         return Result.ok();
     }
 

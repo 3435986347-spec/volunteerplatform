@@ -82,7 +82,7 @@ public class TradeCallbackService {
     public Ack handleRefund(PaymentGateway.CallbackHeaders headers, String body) {
         PaymentGateway.CallbackResult r;
         try {
-            r = gateway.verifyAndDecrypt(headers, body);
+            r = gateway.verifyRefund(headers, body);
         } catch (RuntimeException e) {
             log.error("[TRADE] 退款回调验签或解密失败，已拒绝", e);
             return Ack.fail("验签失败");
@@ -92,8 +92,7 @@ public class TradeCallbackService {
             return Ack.fail("报文类型不对");
         }
         try {
-            refundService.applyRefundResult(r.outRefundNo(), r.refundId(), r.success(),
-                    r.successTime(), r.rawJson());
+            refundService.applyVerifiedResult(r);
             return Ack.ok();
         } catch (BusinessException e) {
             log.error("[TRADE] 退款回调处理失败 outRefundNo={} 原因={}", r.outRefundNo(), e.getMessage());

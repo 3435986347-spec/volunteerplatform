@@ -28,6 +28,15 @@ public class SquadQueryService {
         this.squadMapper = squadMapper;
     }
 
+    /** 与分队审批、删除共用父行锁。调用方须在事务的第一次普通读之前调用。 */
+    public Integer lockForAssignment(Long id) {
+        VolunteerSquad squad = squadMapper.selectByIdForUpdate(id);
+        if (squad == null || !Integer.valueOf(SquadService.SQUAD_ENABLED).equals(squad.getStatus())) {
+            throw new com.hengde.common.exception.BusinessException("分队不存在或已停用");
+        }
+        return squad.getMemberLimit();
+    }
+
     /**
      * 批量取分队名（squadId → name），供志愿者列表/详情展示「归属分队」。一次查库，避免 N+1。
      *

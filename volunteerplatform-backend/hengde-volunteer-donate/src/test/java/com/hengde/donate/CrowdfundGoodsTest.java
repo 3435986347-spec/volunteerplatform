@@ -179,6 +179,14 @@ class CrowdfundGoodsTest {
         Long notStarted = crowdfundService.create(withRecv(save("还没开始-" + next(), null, true),
                 d -> d.setStartTime(LocalDateTime.now().plusDays(1))), ADMIN);
         crowdfundService.publish(notStarted);
+        Long expired = open(withRecv(save("过期-" + next(), null, true), d -> d.setEndTime(LocalDateTime.now().minusDays(1))));
+        assertEquals(3, crowdfundService.detailForVolunteer(notStarted).getStatus());
+        assertEquals(2, crowdfundService.detailForVolunteer(expired).getStatus());
+        assertEquals(1, crowdfundService.detailForAdmin(expired).getStatus());
+        var ongoing = crowdfundService.listForVolunteer(page(), 1).getRecords();
+        assertFalse(ongoing.stream().anyMatch(c -> notStarted.equals(c.getId()) || expired.equals(c.getId())));
+        assertTrue(crowdfundService.listForVolunteer(page(), 2).getRecords().stream()
+                .anyMatch(c -> expired.equals(c.getId())));
         assertMessage("这个项目当前不在募集中", () -> crowdfundService.registerGoods(notStarted, donor, parcel()));
 
         Long ok = open(withRecv(save("要实名-" + next(), null, true)));

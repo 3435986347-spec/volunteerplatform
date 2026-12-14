@@ -318,4 +318,23 @@ class SocialGovernanceTest extends SocialTestSupport {
         b.setReason("测试禁言");
         return b;
     }
+
+    @Test
+    void loweringLevelsIncludesSponsorsAndEditingStartsNewRound() {
+        Long reviewer = admin("秘书部"), author = member();
+        reviewService.setLevels(reviewer, 2);
+        try {
+            Long post = postService.publishForEnterprise(105L, "测试企业", null, text("企业内容"));
+            reviewService.approve(reviewer, true, post);
+            reviewService.setLevels(reviewer, 1);
+            assertEquals(SocialGovCodes.REVIEW_APPROVED, postMapper.selectById(post).getReviewStatus());
+            Long edited = postService.publish(author, text("原稿"));
+            reviewService.approve(reviewer, true, edited);
+            postService.update(author, edited, text("修改后"));
+            reviewService.approve(reviewer, true, edited);
+            assertEquals(SocialGovCodes.REVIEW_APPROVED, postMapper.selectById(edited).getReviewStatus());
+        } finally {
+            reviewService.setLevels(reviewer, 1);
+        }
+    }
 }

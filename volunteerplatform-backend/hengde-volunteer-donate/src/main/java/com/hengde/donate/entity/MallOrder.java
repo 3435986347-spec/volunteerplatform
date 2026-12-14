@@ -31,6 +31,10 @@ public class MallOrder extends BaseEntity {
     private Long volunteerId;
     /** 商品 id */
     private Long goodsId;
+    private Integer virtualGoods;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String redeemQrUrl;
+    private Long sponsorEnterpriseId;
     /** 规格 id */
     private Long specId;
     /** 下单时快照：商品名 */

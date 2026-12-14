@@ -170,6 +170,10 @@ public class MallCouponService {
      */
     public void update(Long id, MallCouponSaveDTO dto) {
         validateTerms(dto);
+        if (dto.getGoodsId() != null && goodsMapper.selectCount(Wrappers.<MallGoods>lambdaQuery()
+                .eq(MallGoods::getRequireCouponId, id).ne(MallGoods::getId, dto.getGoodsId())) > 0) {
+            throw new BusinessException("其他商品已将此卷设为必用卷，请先解除关联");
+        }
         int rows = couponMapper.update(null, Wrappers.<MallCoupon>lambdaUpdate()
                 .eq(MallCoupon::getId, id)
                 .set(MallCoupon::getName, dto.getName().trim())
@@ -282,9 +286,12 @@ public class MallCouponService {
     }
 
     /** 商品设 require_coupon_id 前校验它指向一张存在的卷。 */
-    public void requireExists(Long couponId) {
-        if (couponId != null && couponMapper.selectById(couponId) == null) {
-            throw new BusinessException("指定的卷不存在");
+    public void requireCompatible(Long couponId, Long goodsId) {
+        if (couponId == null) return;
+        MallCoupon coupon = couponMapper.selectById(couponId);
+        if (coupon == null) throw new BusinessException("指定的卷不存在");
+        if (coupon.getGoodsId() != null && !coupon.getGoodsId().equals(goodsId)) {
+            throw new BusinessException("指定的卷只适用于其他商品");
         }
     }
 
@@ -532,13 +539,14 @@ public class MallCouponService {
         }
         LocalDateTime now = LocalDateTime.now();
         int price = spec.getPoints() == null ? 0 : spec.getPoints();
+        if (price <= 0) return List.of();
         List<MallCouponGrant> candidates = grantMapper.selectList(Wrappers.<MallCouponGrant>lambdaQuery()
                 .eq(MallCouponGrant::getVolunteerId, volunteerId)
                 .eq(MallCouponGrant::getStatus, MallCouponGrantStatus.UNUSED)
                 .le(MallCouponGrant::getValidStart, now)
                 .gt(MallCouponGrant::getExpireTime, now)
                 .orderByAsc(MallCouponGrant::getExpireTime)
-                .last("LIMIT 200"));
+                .orderByAsc(MallCouponGrant::getId));
         List<MallCouponGrantVO> usable = new ArrayList<>();
         for (MallCouponGrant g : candidates) {
             if (inapplicableReason(g, goods, price) == null) {

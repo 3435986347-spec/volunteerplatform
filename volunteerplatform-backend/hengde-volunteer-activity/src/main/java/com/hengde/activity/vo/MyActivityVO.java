@@ -14,6 +14,9 @@ import java.util.List;
 public class MyActivityVO {
 
     private Long activityId;
+    private Integer enrollmentStatus;
+    private Boolean canConfirmHome;
+    private String emergencyPhone;
 
     /**
      * 场次 activity_slot.id（V30）。

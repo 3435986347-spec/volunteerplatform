@@ -146,6 +146,7 @@ public class AdminVolunteerService {
     // ---------- 写操作 ----------
 
     /** 全量修改可编辑资料（操作人取当前管理端登录态）。 */
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public void update(Long id, VolunteerUpdateDTO dto) {
         updateBy(id, dto, StpAdminUtil.getLoginIdAsLong());
     }
@@ -157,8 +158,10 @@ public class AdminVolunteerService {
      * 手机号变更则重算密文+phoneHash 并查重；手机号/紧急联系电话留空（null/空串）= 清空对应密文与 hash。
      * 不改 managerFlag/权限/status。</p>
      */
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public void updateBy(Long id, VolunteerUpdateDTO dto, Long operatorAdminId) {
         requireSuperAdmin(operatorAdminId);
+        Integer limit = dto.getSquadId() == null ? null : squadQueryService.lockForAssignment(dto.getSquadId());
         Volunteer v = requireRegisteredVolunteer(id);
         LambdaUpdateWrapper<Volunteer> uw = Wrappers.<Volunteer>lambdaUpdate().eq(Volunteer::getId, id);
         uw.set(Volunteer::getRealName, dto.getRealName());
@@ -172,6 +175,11 @@ public class AdminVolunteerService {
             uw.set(Volunteer::getGradePromptPending, 0);
         }
         uw.set(Volunteer::getSchool, trimToNull(dto.getSchool()));
+        if (!Objects.equals(dto.getSquadId(), v.getSquadId()) && limit != null && limit > 0
+                && volunteerMapper.selectCount(Wrappers.<Volunteer>lambdaQuery()
+                .eq(Volunteer::getSquadId, dto.getSquadId())) >= limit) {
+            throw new BusinessException("分队人数已达上限");
+        }
         uw.set(Volunteer::getSquadId, dto.getSquadId());
         uw.set(Volunteer::getEmergencyContactName, trimToNull(dto.getEmergencyContactName()));
         String emergencyPhone = trimToNull(dto.getEmergencyContactPhone());
@@ -188,10 +196,11 @@ public class AdminVolunteerService {
             throw new BusinessException("状态只能为 0（正常）或 1（禁用）");
         }
         requireRegisteredVolunteer(id);
-        Volunteer update = new Volunteer();
-        update.setId(id);
-        update.setStatus(status);
-        volunteerMapper.updateById(update);
+        if (volunteerMapper.update(null, Wrappers.<Volunteer>lambdaUpdate()
+                .eq(Volunteer::getId, id).in(Volunteer::getStatus, UserStatus.NORMAL, UserStatus.BANNED)
+                .set(Volunteer::getStatus, status)) != 1) {
+            throw new BusinessException("账号已注销或状态已变更，请刷新");
+        }
     }
 
     /**

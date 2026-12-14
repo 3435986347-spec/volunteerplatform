@@ -267,6 +267,7 @@ public class RosterService {
             vo.setStartTime(a.getStartTime());
             vo.setEndTime(a.getEndTime());
             vo.setRosterPublishTime(a.getRosterPublishTime());
+            vo.setVisible(a.getRosterPublishTime() != null && visibleWindow(a, LocalDateTime.now()));
             vo.setLeaders(leaderPeople.getOrDefault(a.getId(), List.of()));
             Set<Long> activityLeaders = volunteerLeadersByActivity.getOrDefault(a.getId(), Set.of());
             for (ActivitySlot s : slotsByActivity.getOrDefault(a.getId(), List.of())) {

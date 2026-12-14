@@ -92,8 +92,7 @@ public class ActivityRankingQueryService {
                 // COUNT(*) 会不动一行榜单代码就悄悄变成「场次数榜」。那个唯一键是隐性承重的。
                 //
                 // 【口径依据】「活动次数」全站已有定义，本处只是跟随，不新造：
-                //   · ActivityEnrollmentMapper#countDistinctJoinedActivities —— 报名门槛「已参加活动次数」，
-                //     COUNT(DISTINCT activity_id)，注释写明「同一活动报多个时间段…只算 1 场」；
+                //   · ActivityAttendanceMapper#countConfirmedActivities —— 报名门槛也按已确认考勤去重。
                 //   · ServiceRecordService#batchStatsByVolunteerIds —— 志愿者资料页 activityCount，按 activity_id 入 Set 去重。
                 // 若此处按场次计，同一个人在资料页显示「参加 3 个活动」、在榜单上却按 7 排名。
                 //

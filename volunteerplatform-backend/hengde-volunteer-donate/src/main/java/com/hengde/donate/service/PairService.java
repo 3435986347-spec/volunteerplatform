@@ -178,10 +178,10 @@ public class PairService {
             }
             Long awaiting = donationService.closeAwaitingForPair(live.getId());
             transactionTemplate.execute(s -> {
-                doWithdraw(live);
-                if (awaiting != null) {
-                    donationService.cancelAwaiting(awaiting, "结对已撤回");
+                if (awaiting != null && donationService.cancelAwaiting(awaiting, "结对已撤回") != 1) {
+                    throw new BusinessException("付款状态已变化，请刷新");
                 }
+                doWithdraw(live);
                 return null;
             });
             return null;
@@ -193,6 +193,9 @@ public class PairService {
         DonatePairRecord locked = recordMapper.selectByIdForUpdate(live.getId());
         if (locked == null) {
             throw new BusinessException("你没有登记这个项目");
+        }
+        if (locked.getPaidAmount() != null && locked.getPaidAmount().signum() > 0) {
+            throw new BusinessException("这条结对已经付过款，请联系协会");
         }
         if (!Objects.equals(locked.getStatus(), PairFlow.PAIR_REGISTERED)) {
             throw new BusinessException("结对已经成立，如需取消请联系协会");

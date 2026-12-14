@@ -36,7 +36,9 @@ public class EnterpriseSponsorService {
     }
 
     /** 企业自助 / 后台代发布（都要求企业当前正常）。 */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public Long createGoods(Long enterpriseId, MallGoodsSaveDTO dto) {
+        enterpriseQueryService.lockForSponsorship(enterpriseId);
         EnterpriseAccount a = requireNormal(enterpriseId);
         return mallGoodsService.createForSponsor(dto, a.getId(), a.getName());
     }

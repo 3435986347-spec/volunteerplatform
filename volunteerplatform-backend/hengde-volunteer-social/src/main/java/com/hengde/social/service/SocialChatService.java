@@ -230,8 +230,7 @@ public class SocialChatService {
     public void clear(Long me, Long peerId) {
         SocialConversation c = findConversation(me, peerId);
         if (c != null) {
-            conversationMapper.clearHistory(c.getId(), c.isSmall(me),
-                    c.getLastMessageId() == null ? 0L : c.getLastMessageId());
+            conversationMapper.clearHistory(c.getId(), c.isSmall(me));
         }
     }
 
@@ -357,7 +356,7 @@ public class SocialChatService {
         return vo;
     }
 
-    private static String summary(String content, String image) {
+    static String summary(String content, String image) {
         if (!StringUtils.hasText(content)) {
             return image == null ? "" : "[图片]";
         }

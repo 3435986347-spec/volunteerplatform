@@ -336,6 +336,10 @@ public class MallOrderService {
         MallPickupPoint chosenPoint = delivery == MallDeliveryType.PICKUP ? pickupPointFor(goods, req.getPickupPointId()) : null;
         int fee = shipping.feeFen();
         int shippingPoints = shipping.points();
+        if ((long) goodsPay + shippingPoints > Integer.MAX_VALUE
+                || (long) goodsCash + (shippingPayType != null && shippingPayType == MallShippingPayType.CASH ? fee : 0) > Integer.MAX_VALUE) {
+            throw new BusinessException("商品加运费后的积分或金额超过上限");
+        }
         int payCash = goodsCash + (shippingPayType != null && shippingPayType == MallShippingPayType.CASH ? fee : 0);
         if (payCash > 0 && !tradeOrderService.paymentEnabled()) {
             // 先拦在这里：付不了的单占着库存与积分等超时，只会让别人也兑不到
@@ -353,6 +357,11 @@ public class MallOrderService {
         order.setOrderNo(nextOrderNo());
         order.setVolunteerId(volunteerId);
         order.setGoodsId(spec.getGoodsId());
+        if (goods != null) {
+            order.setVirtualGoods(goods.getVirtualGoods());
+            order.setRedeemQrUrl(goods.getRedeemQrUrl());
+            order.setSponsorEnterpriseId(goods.getSponsorEnterpriseId());
+        }
         order.setSpecId(specId);
         // 快照：规格可改可删、卷可被作废，事后要还原得出「当时买的是什么、标价多少、用了什么卷、实付多少」
         order.setGoodsName(goods == null ? "" : goods.getName());
@@ -816,10 +825,8 @@ public class MallOrderService {
         if (order.getCouponGrantId() != null) {
             returned.add("卷");
         }
-        if (isPaidCashOrder(order)) {
-            returned.add("所付款项（原路退回）");
-        }
-        return returned.isEmpty() ? "" : "所用" + String.join("与", returned) + "已退回。";
+        String text = returned.isEmpty() ? "" : "所用" + String.join("与", returned) + "已退回。";
+        return isPaidCashOrder(order) ? text + "现金退款结果请以支付渠道通知为准。" : text;
     }
 
     /** 兑换结果短信。<b>必须在事务里调</b>（挂 afterCommit），失败只记日志。 */
@@ -901,8 +908,7 @@ public class MallOrderService {
                 }
                 if (verifier.getEnterpriseId() != null) {
                     // V4 企业核销员：只能核销本企业赞助的商品。不属于本企业的码与「查无此单」同一句（理由同上）
-                    MallGoods goods = goodsMapper.selectById(target.getGoodsId());
-                    if (goods == null || !verifier.getEnterpriseId().equals(goods.getSponsorEnterpriseId())) {
+                if (!verifier.getEnterpriseId().equals(target.getSponsorEnterpriseId())) {
                         throw new BusinessException("取货码无效");
                     }
                 }
@@ -1171,6 +1177,13 @@ public class MallOrderService {
     }
 
     /** 兑换单在 trade 里的业务单据号。 */
+    public void requireRefundableBusiness(Long orderId) {
+        MallOrder order = orderMapper.selectById(orderId);
+        if (order == null || !MallOrderStatus.isRefunded(order.getStatus())) {
+            throw new BusinessException("请先在商城取消或驳回兑换单，再重试现金退款");
+        }
+    }
+
     static String bizNoOf(Long orderId) {
         return String.valueOf(orderId);
     }
@@ -1220,12 +1233,11 @@ public class MallOrderService {
         fillSponsorNames(List.of(vo));
         markReviewed(List.of(vo));
         // 虚拟商品（协会 2026-10-16 丙-3）：兑换成功后，兑换二维码在本人的兑换详情里（不在公开的商品页上）
-        MallGoods goods = goodsMapper.selectById(order.getGoodsId());
-        boolean virtual = goods != null && goods.getVirtualGoods() != null && goods.getVirtualGoods() == 1;
+        boolean virtual = Integer.valueOf(1).equals(order.getVirtualGoods());
         vo.setVirtualGoods(virtual);
         if (virtual && order.getStatus() != null
                 && (order.getStatus() == MallOrderStatus.READY || order.getStatus() == MallOrderStatus.PICKED)) {
-            vo.setRedeemQrUrl(goods.getRedeemQrUrl());
+            vo.setRedeemQrUrl(order.getRedeemQrUrl());
         }
         return vo;
     }
@@ -1341,10 +1353,7 @@ public class MallOrderService {
             return;
         }
         List<Long> ids = records.stream().map(MallOrderVO::getId).toList();
-        Set<Long> reviewed = reviewMapper.selectList(Wrappers.<MallGoodsReview>lambdaQuery()
-                        .select(MallGoodsReview::getOrderId)
-                        .in(MallGoodsReview::getOrderId, ids))
-                .stream().map(MallGoodsReview::getOrderId).collect(Collectors.toCollection(HashSet::new));
+        Set<Long> reviewed = reviewMapper.reviewedOrderIds(ids);
         records.forEach(vo -> vo.setReviewed(reviewed.contains(vo.getId())));
     }
 

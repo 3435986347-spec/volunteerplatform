@@ -226,6 +226,13 @@ class DonationCertificateKindsTest {
         Map<String, Object> row = certRow(DonateCertRefs.book(s.getId()));
         assertNotNull(row, "补录了合格物资就该有证书");
         assertEquals(0, ((Number) row.get("is_deleted")).intValue());
+        Long certId = ((Number) row.get("id")).longValue();
+        render(certId, donor);
+        Long extra = shipmentService.addItem(s.getId(), item("另一本", 1), ADMIN);
+        assertNull(certRow(DonateCertRefs.book(s.getId())).get("file_key"), "数量变化应失效旧 PDF");
+        render(certId, donor);
+        shipmentService.removeItem(extra, ADMIN);
+        assertNull(certRow(DonateCertRefs.book(s.getId())).get("file_key"));
 
         // 把这件合格物资又移除：一件合格的都不剩，证书撤销（留原因，可恢复）
         shipmentService.removeItem(added, ADMIN);
@@ -261,6 +268,7 @@ class DonationCertificateKindsTest {
         Map<String, Object> revoked = certRow(DonateCertRefs.crowdfundMoney(donationId));
         assertEquals(1, ((Number) revoked.get("is_deleted")).intValue(), "钱退了，那张写着金额的证书不能还留着");
         assertTrue(revoked.get("deleted_reason").toString().contains("退款"), revoked.get("deleted_reason").toString());
+        assertThrows(BusinessException.class, () -> certificateService.restore(((Number) revoked.get("id")).longValue()));
     }
 
     // ================= 结对：结对成功时出，正文写结对成功、不写金额 =================

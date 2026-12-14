@@ -103,15 +103,17 @@ public class TradeRefundService {
         try {
             PaymentGateway.RefundResult r = gateway.refund(prepared.outTradeNo(), prepared.outRefundNo(),
                     prepared.amountFen(), prepared.totalFen(), dto.getReason().trim());
-            if (r.success()) {
-                // 渠道同步返回成功也只当「受理」：最终以回调 / 查询为准，那条路是幂等的
-                log.info("[TRADE] 退款已受理 outRefundNo={} refundId={}", prepared.outRefundNo(), r.refundId());
-            }
+            if (!r.success()) throw new PaymentGateway.RefundRejectedException("渠道拒绝退款");
+            log.info("[TRADE] 退款已受理 outRefundNo={} refundId={}", prepared.outRefundNo(), r.refundId());
             return prepared.outRefundNo();
-        } catch (RuntimeException e) {
+        } catch (PaymentGateway.RefundRejectedException e) {
             markFailed(prepared);
             log.error("[TRADE] 退款发起失败 orderId={} outRefundNo={}", orderId, prepared.outRefundNo(), e);
             throw new BusinessException("退款发起失败：" + e.getMessage());
+        } catch (RuntimeException uncertain) {
+            // 已发出请求但结果未知，保留原退款单与已占额度，等异步回调/对账。
+            log.error("[TRADE] 退款结果待核实 outRefundNo={}", prepared.outRefundNo(), uncertain);
+            return prepared.outRefundNo();
         }
     }
 
@@ -159,6 +161,15 @@ public class TradeRefundService {
      */
     public void applyRefundResult(String outRefundNo, String refundId, boolean success,
                                   LocalDateTime successTime, String rawJson) {
+        applyResult(outRefundNo, refundId, success, successTime, rawJson, null);
+    }
+
+    public void applyVerifiedResult(PaymentGateway.CallbackResult result) {
+        applyResult(result.outRefundNo(), result.refundId(), result.success(), result.successTime(), result.rawJson(), result);
+    }
+
+    private void applyResult(String outRefundNo, String refundId, boolean success, LocalDateTime successTime,
+                             String rawJson, PaymentGateway.CallbackResult result) {
         if (!StringUtils.hasText(outRefundNo)) {
             throw new BusinessException("退款结果缺少单号");
         }
@@ -169,6 +180,12 @@ public class TradeRefundService {
             if (refund == null) {
                 log.error("[TRADE] 收到未知退款单的结果 outRefundNo={} refundId={}", outRefundNo, refundId);
                 throw new BusinessException("退款单不存在");
+            }
+            TradeOrder order = orderMapper.selectByIdForUpdate(refund.getTradeOrderId());
+            if (result != null && (order == null || !StringUtils.hasText(result.outTradeNo())
+                    || !Objects.equals(order.getOutTradeNo(), result.outTradeNo())
+                    || !Objects.equals(refund.getAmount(), result.amountFen()))) {
+                throw new BusinessException("退款回报与原单或金额不一致");
             }
             int rows = refundMapper.applyResult(refund.getId(), refundId, successTime, LocalDateTime.now(),
                     TradeFlow.REFUND_PROCESSING,
@@ -183,7 +200,7 @@ public class TradeRefundService {
                 patch.setRawJson(rawJson);
                 refundMapper.updateById(patch);
             }
-            TradeOrder order = orderMapper.selectByIdForUpdate(refund.getTradeOrderId());
+
             if (!success) {
                 releaseQuota(order, refund.getAmount());
                 return null;
@@ -220,8 +237,8 @@ public class TradeRefundService {
             if (refund == null) {
                 return null;
             }
-            refundMapper.applyResult(refund.getId(), null, null, LocalDateTime.now(),
-                    TradeFlow.REFUND_PROCESSING, TradeFlow.REFUND_FAILED);
+            if (refundMapper.applyResult(refund.getId(), null, null, LocalDateTime.now(),
+                    TradeFlow.REFUND_PROCESSING, TradeFlow.REFUND_FAILED) != 1) return null;
             releaseQuota(orderMapper.selectByIdForUpdate(prepared.tradeOrderId()), prepared.amountFen());
             return null;
         });

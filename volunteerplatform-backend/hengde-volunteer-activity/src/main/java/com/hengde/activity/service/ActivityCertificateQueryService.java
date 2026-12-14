@@ -85,6 +85,11 @@ public class ActivityCertificateQueryService {
      * <p>「已确认」是本项目里「这次服务作数」的统一口径（时长榜、积分发放都以它为界）。
      * 证书跟着同一条线，不另立标准。</p>
      */
+    public boolean isHistorical(Long activityId) {
+        Activity a = activityId == null ? null : activityMapper.selectById(activityId);
+        return a != null && Integer.valueOf(1).equals(a.getIsHistorical());
+    }
+
     public boolean hasConfirmedAttendance(Long activityId, Long slotId, Long volunteerId) {
         if (activityId == null || slotId == null || volunteerId == null) {
             return false;
@@ -155,6 +160,7 @@ public class ActivityCertificateQueryService {
                         .select(ActivityAttendance::getId, ActivityAttendance::getActivityId,
                                 ActivityAttendance::getSlotId, ActivityAttendance::getVolunteerId)
                         .eq(ActivityAttendance::getSecretaryStatus, SecretaryStatus.CONFIRMED)
+                .inSql(ActivityAttendance::getActivityId, "SELECT id FROM activity WHERE is_deleted=0 AND is_historical=0")
                         .ge(confirmedAfter != null, ActivityAttendance::getSecretaryTime, confirmedAfter)
                         .eq(activityId != null, ActivityAttendance::getActivityId, activityId)
                         .gt(ActivityAttendance::getId, afterAttendanceId)

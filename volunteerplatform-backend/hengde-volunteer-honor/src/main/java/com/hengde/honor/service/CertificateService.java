@@ -57,6 +57,13 @@ import java.util.regex.Pattern;
  */
 @Service
 public class CertificateService {
+    private org.springframework.transaction.support.TransactionTemplate uploadTransaction;
+
+    @Autowired
+    public void setUploadTransactions(org.springframework.transaction.PlatformTransactionManager manager) {
+        uploadTransaction = new org.springframework.transaction.support.TransactionTemplate(manager);
+        uploadTransaction.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
 
     private static final Logger log = LoggerFactory.getLogger(CertificateService.class);
 
@@ -248,6 +255,7 @@ public class CertificateService {
      */
     @Transactional(rollbackFor = Exception.class)
     public boolean createIfAbsent(Long volunteerId, Long activityId, Long slotId) {
+        if (activityQueryService.isHistorical(activityId)) return false;
         // 【这次查询与 createForSlot 里那次重复，是刻意保留的】两次都不能删：
         // 这一次决定「软删的行算已存在、不复活」，是本方法与 createForSlot 的唯一差别所在；
         // 那一次是 createForSlot 对【所有】调用方的承诺（重跑复活原件、保留原编号）。
@@ -453,6 +461,12 @@ public class CertificateService {
         HonorCertificate exist = certificateMapper.selectByBizRefIncludeDeleted(CertificateType.DONATION, bizRef);
         if (exist != null) {
             restoreIfDeleted(exist);
+            if (bizRef.startsWith(DonateCertRefs.BOOK) || bizRef.startsWith(DonateCertRefs.CROWDFUND_GOODS)) {
+                certificateMapper.update(null, Wrappers.<HonorCertificate>lambdaUpdate()
+                        .eq(HonorCertificate::getId, exist.getId())
+                        .eq(HonorCertificate::getSource, CertificateSource.SYSTEM)
+                        .set(HonorCertificate::getFileKey, null));
+            }
             return exist.getId();
         }
         for (int attempt = 0; ; attempt++) {
@@ -573,6 +587,7 @@ public class CertificateService {
      * （锁失效、跨进程时钟等极端情况）。</p>
      */
     private String signedUrl(HonorCertificate cert, boolean countDownload) {
+        requireDonationEligibility(cert);
         String key = cert.getFileKey();
         if (key == null) {
             key = renderAndFill(cert);
@@ -883,13 +898,14 @@ public class CertificateService {
     /**
      * 单条：找到或建出证书，把上传的 PDF 挂上去。
      *
-     * <p><b>刻意不加 {@code @Transactional}</b>：它由同类的 {@link #batchUpload} 调用，
-     * 自调用本就绕过事务代理、加了也不生效（那种「看着有其实没有」的注解比没有更坏）。
-     * 而这里也<b>不需要</b>逐条事务：最坏情况是证书行已建、文件没挂上，
-     * 那正是「已创建待渲染」这个正常状态，重传即可修复，不会产生脏数据。</p>
+     * 每个文件独立事务，上传失败时回滚创建或恢复动作。
      */
     public Long attachUploadedFile(Long volunteerId, Long activityId, Long slotId,
                                    MultipartFile file, Long operatorId) {
+        return uploadTransaction.execute(tx -> storeUploadedFile(volunteerId, activityId, slotId, file));
+    }
+
+    private Long storeUploadedFile(Long volunteerId, Long activityId, Long slotId, MultipartFile file) {
         // createForSlot 内含「必须有已确认的参加记录」这道闸，
         // 故文件名手机号写错时不会给未参加者凭空发一张证书，而是在这里就被拒。
         Long certId = createForSlot(volunteerId, activityId, slotId);
@@ -942,6 +958,15 @@ public class CertificateService {
     public void restore(Long certId) {
         if (certificateMapper.restore(certId) != 1) {
             throw new BusinessException("证书不存在或未被删除");
+        }
+        requireDonationEligibility(certificateMapper.selectById(certId));
+    }
+
+    private void requireDonationEligibility(HonorCertificate cert) {
+        if (cert == null) throw new BusinessException("证书不存在");
+        if (Integer.valueOf(CertificateType.DONATION).equals(cert.getType())
+                && (cert.getBizRef() == null || donationQueryService.find(cert.getBizRef()) == null)) {
+            throw new BusinessException("捐赠或结对已失效，不能恢复或下载证书");
         }
     }
 }

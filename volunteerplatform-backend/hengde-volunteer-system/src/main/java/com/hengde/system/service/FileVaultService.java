@@ -110,10 +110,11 @@ public class FileVaultService {
         return buildTree(byParent, null, adminId, false, false);
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public Long createFolder(SystemDTOs.FolderSave dto, Long adminId) {
         requireOperator(adminId);
         if (dto.getParentId() != null) {
-            requireFolder(dto.getParentId());
+            lockFolder(dto.getParentId());
             requireAccess(adminId, dto.getParentId(), true);
         } else if (!isSuperAdmin(adminId)) {
             // 根目录是全站结构，只有超管能加——不然每个人都能在顶层堆一个自己的文件夹
@@ -144,9 +145,10 @@ public class FileVaultService {
     }
 
     /** 删文件夹：**有下级或有文件就不让删**，不连带删（同组织架构那一课：连带删是不可逆的）。 */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void deleteFolder(Long id, Long adminId) {
         requireOperator(adminId);
-        requireFolder(id);
+        lockFolder(id);
         requireAccess(adminId, id, true);
         if (folderMapper.countChildren(id) > 0) {
             throw new BusinessException("请先删除或移走下级文件夹");
@@ -175,9 +177,10 @@ public class FileVaultService {
     }
 
     /** 把一个已上传的文件登记进网盘（上传本身走 api 的 `POST /a/files/upload?dir=vault`）。 */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public Long addFile(SystemDTOs.FileSave dto, Long adminId) {
         requireOperator(adminId);
-        requireFolder(dto.getFolderId());
+        lockFolder(dto.getFolderId());
         requireAccess(adminId, dto.getFolderId(), true);
         String url = dto.getFileUrl().trim();
         if (!fileStorageService.isOwnUpload(url, SystemCodes.DIR_VAULT)) {
@@ -213,11 +216,12 @@ public class FileVaultService {
     }
 
     /** 移到别的文件夹：两边都要有写权限（只看目标的话，等于允许把别人文件夹里的东西搬走）。 */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void moveFile(Long id, Long targetFolderId, Long adminId) {
         requireOperator(adminId);
+        lockFolder(targetFolderId);
         SysFile file = requireFile(id);
         requireAccess(adminId, file.getFolderId(), true);
-        requireFolder(targetFolderId);
         requireAccess(adminId, targetFolderId, true);
         fileMapper.update(null, Wrappers.<SysFile>lambdaUpdate()
                 .eq(SysFile::getId, id)
@@ -482,6 +486,13 @@ public class FileVaultService {
             cursor = f.getParentId();
         }
         return path;
+    }
+
+    private void lockFolder(Long id) {
+        if (id == null || folderMapper.selectOne(Wrappers.<SysFolder>lambdaQuery()
+                .eq(SysFolder::getId, id).last("FOR UPDATE")) == null) {
+            throw new BusinessException("文件夹不存在");
+        }
     }
 
     private SysFolder requireFolder(Long id) {

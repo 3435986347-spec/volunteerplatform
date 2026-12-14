@@ -144,7 +144,7 @@
 |---|---|---|---|
 | GET | /v/activity/activities | 活动列表/推荐（排序：有名额优先→最新活动时间；返回含 `enrolledCount` 报名人数（各场已占名额加总，一人报两场算两次）、`hasQuota` 是否有名额、`displayStatus` 实时展示状态[0未开放/1报名中/2报名截止/3活动中/4已结束，按开放/截止/run_status 派生，非持久化 status]） | 需登录 |
 | POST | /v/activity/activities | 提交活动（「管理团队」志愿者；不带 `type=admin` 走默认 login 域鉴权，吃 V18 志愿者权限；**V19 起：落「待审核发布」status=4、不直接上线，须后台 `activity:publish-audit` 审核通过才可见**；操作人记志愿者） | 需登录（activity:publish） |
-| GET | /v/activity/activities/{id} | 活动详情（含子时间段/子项目/报名须知；内部展示全字段：定位+经纬度、三类报名开放时间、报名限制等；`slots[].needCount` 需求人数，0＝不限，`slots[].enrolledCount` 已占名额） | 需登录 |
+| GET | /v/activity/activities/{id} | 活动详情（countView 默认 true，报名、名单、现场管理仅读数据时传 false；含子时间段/子项目/报名须知；内部展示全字段：定位+经纬度、三类报名开放时间、报名限制等；`slots[].needCount` 需求人数，0＝不限，`slots[].enrolledCount` 已占名额） | 需登录 |
 | POST | /v/activity/activities/{id}/enroll | 报名（body 指定时间段；场次满员时返回业务错误，整批不报，代报名同样） | 需登录 |
 | DELETE | /v/activity/activities/{id}/enroll | 取消报名（查询参数 `slotIds` 指定场次，逗号分隔；不传＝本活动全部场次） | 需登录 |
 | POST | /v/activity/activities/{id}/proxy-enrollments | 同小组成员代报名 | 需登录 |
@@ -154,7 +154,7 @@
 | POST | /v/activity/activities/{id}/check-in | 自助签到（扫负责人签到码后调；body: **`slotId` 必填** + lat/lng/method；GPS 距活动 ≤ 签到半径 且在**该场次**时间窗口内）。**V30：考勤按场次**——一人报几场就分别签几次，且只能签自己报名的那一场 | 需登录 |
 | POST | /v/activity/activities/{id}/check-out | 自助签退（扫负责人签退码后调；body: **`slotId` 必填** + lat/lng/method；GPS ≤ 签退半径 且**该场次**结束后 2h 内；算服务时长=签退−签到；签退坐标仅校验不留存）。**V30：按场次** | 需登录 |
 | POST | /v/activity/activities/{id}/confirm-home | 确认到家（body: **`slotId` 必填** + lat/lng；**该场次**结束后可点；超时仅记录不拒绝）。**V30：按场次**——上午场的人不必等整个活动散场 | 需登录 |
-| POST | /v/activity/activities/{id}/review | 评价活动与负责人（body: **`slotId` 必填** + 活动评分1~5/负责人评分1~5/评论；须该场次实际签到、**该场次**结束后；可覆盖）。**V30：按场次** | 需登录 |
+| POST | /v/activity/activities/{id}/review | 评价活动与负责人（body: **`slotId` 必填** + 活动评分1~5/负责人评分1~5/评论，可选 imageUrls 或 videoUrl、syncCommunity；须该场次实际签到、**该场次**结束后；可覆盖）。**V30：按场次** | 需登录 |
 | GET | /v/activity/service-records | 我的服务记录（活动名称/签到/签退/时长）。**V30 起一行=一个场次**，另带 `slotId`/`slotProjectName`/场次起止以区分同一活动的多条 | 需登录 |
 
 ### 积分中心 — 志愿者端 `/v/activity`（V2 第 1 批，V24）
@@ -216,10 +216,11 @@
 | POST | /v/activity/managed-activities/{id}/start | 点击活动开始 | 需登录（活动负责人） |
 | POST | /v/activity/managed-activities/{id}/finish | 点击活动结束 | 需登录（活动负责人） |
 | POST | /v/activity/managed-activities/{id}/check-outs | 统一签退（body **必传**：`slotId` 必填 + `volunteerIds` 可选，缺省=该场次全部；**该场次**结束后 2h 内）。**V30：按场次**——请求体不再可省，省略会因缺 `slotId` 被拒 | 需登录（活动负责人） |
-| PATCH | /v/activity/managed-activities/{id}/attendances/{volunteerId} | 标记到位状态（正常/请假/迟到/缺席）或确认签到（body: **`slotId` 必填**）。**V30：按场次**——同一人上下午两场各自标 | 需登录（活动负责人） |
+| PATCH | /v/activity/managed-activities/{id}/attendances/{volunteerId} | 标记到位状态（正常/请假/迟到/缺席），不代替扫码签到（body: **`slotId` 必填**）。**V30：按场次**——同一人上下午两场各自标 | 需登录（活动负责人） |
 | POST | /v/activity/managed-activities/{id}/attendances/{volunteerId}/violations | 记录违规（body: **`slotId` 必填**；`description`=记录明细，**必填 ≤512**；`violationType` 可选 **[0其他/1~4]**、缺省 0，超范围拒；缺席=5 系统自动不可手工记）。**V30：违规记在场次上** | 需登录（活动负责人） |
 | GET | /v/activity/managed-activities/{id}/violations | 违规记录明细（名字/记录人/记录明细/记录时间，按记录时间倒序；记录人姓名仅本活动志愿者负责人解析，管理端录入为 null 避免跨域同号错认）。**V30：每行带 `slotId`/`slotProjectName`/场次起止**，否则多场次活动里同名同类型的两条无法区分 | 需登录（活动负责人） |
 | PATCH | /v/activity/managed-activities/{id}/attendances/{volunteerId}/evaluation | 负责人评价志愿者（body: **`slotId` 必填**）。**V30：按场次** | 需登录（活动负责人） |
+| POST | /v/activity/managed-activities/{id}/review | 负责人直接评价已结束活动（activityScore 1~5、comment、imageUrls 或 videoUrl、syncCommunity），按负责人覆盖，无须本人报名或签到 | 需登录（活动负责人） |
 | POST | /v/activity/managed-activities/{id}/summary | 上传活动总结（文字+图片；须活动已结束） | 需登录（活动负责人） |
 
 ### 管理端 `/a/activity`

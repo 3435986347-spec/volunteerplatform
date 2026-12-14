@@ -44,4 +44,12 @@ public class ServiceRecordVO {
     private Integer pointsAward;
     /** 积分发放 0未发/1已发 */
     private Integer pointsStatus;
+
+    /** 仅后台服务记录展示，志愿者自己的记录不下发负责人评语。 */
+    private Integer volActivityScore;
+    private Integer volLeaderScore;
+    private String volComment;
+    private String volMediaUrls;
+    private Long volSocialPostId;
+    private String leaderEvaluation;
 }

@@ -94,5 +94,5 @@ public class MallGoodsSaveDTO {
 
     @Schema(description = "规格列表（库存的唯一存放处）")
     @Valid
-    private List<MallGoodsSpecDTO> specs;
+    private List<@jakarta.validation.constraints.NotNull MallGoodsSpecDTO> specs;
 }

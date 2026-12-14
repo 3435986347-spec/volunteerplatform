@@ -47,7 +47,7 @@ import java.util.stream.Collectors;
 @Service
 public class SquadService {
 
-    private static final int SQUAD_ENABLED = 1;
+    static final int SQUAD_ENABLED = 1;
     private static final int APPLY_PENDING = SquadApplyStatus.PENDING;
     private static final int APPLY_APPROVED = SquadApplyStatus.APPROVED;
     private static final int APPLY_REJECTED = SquadApplyStatus.REJECTED;
@@ -282,6 +282,7 @@ public class SquadService {
 
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
+        squadMapper.selectByIdForUpdate(id);
         requireSquad(id);
         // 删除前挡住「仍有成员」的分队：deleteById 走 BaseEntity @TableLogic 逻辑删除，删后分队对查询不可见，
         // 但 volunteer.squad_id 仍指向它形成悬挂引用（详情/成员视图断链）。需先转移成员或改为停用(status=0)。

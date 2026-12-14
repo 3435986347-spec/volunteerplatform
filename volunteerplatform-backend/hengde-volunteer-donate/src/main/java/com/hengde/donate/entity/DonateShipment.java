@@ -58,6 +58,7 @@ public class DonateShipment extends BaseEntity {
     private String trackJson;
     private LocalDateTime trackQueryTime;
     private Integer trackDone;
+    private Integer trackStale;
     /** 快递100 订阅状态，见 {@code DonateFlow.SUBSCRIBE_*}（V56） */
     private Integer subscribeStatus;
     /** 回调验签 salt，每单一个；<b>任何出参都不许带它</b> */

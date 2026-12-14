@@ -88,7 +88,7 @@ class MallPaymentFakes {
         @Override
         public RefundResult refund(String outTradeNo, String outRefundNo, int refundFen, int totalFen, String reason) {
             if (refundFails) {
-                throw new PaymentException("渠道拒绝退款（用例故意制造）");
+                throw new RefundRejectedException("渠道拒绝退款（用例故意制造）");
             }
             refunds.add(outRefundNo);
             return new RefundResult("wxrefund_" + outRefundNo, true, "{}");

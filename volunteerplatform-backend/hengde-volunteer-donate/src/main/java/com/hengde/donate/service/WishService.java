@@ -394,7 +394,7 @@ public class WishService {
      *
      * <p>排行榜按认领上的 {@code realize_time} 切周期（{@code DonateWishClaimMapper.topRealized}）。</p>
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void realize(Long wishId, List<String> images, Long adminId) {
         requireAdmin(adminId);
         List<String> imgs = normalizeImages(images);

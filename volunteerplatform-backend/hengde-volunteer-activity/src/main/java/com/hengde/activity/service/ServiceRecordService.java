@@ -384,6 +384,12 @@ public class ServiceRecordService {
                 vo.setActivityTitle(a.getTitle());
             }
             if (withVolunteerName) {
+                vo.setVolActivityScore(att.getVolActivityScore());
+                vo.setVolLeaderScore(att.getVolLeaderScore());
+                vo.setVolComment(att.getVolComment());
+                vo.setVolMediaUrls(att.getVolMediaUrls());
+                vo.setVolSocialPostId(att.getVolSocialPostId());
+                vo.setLeaderEvaluation(att.getLeaderEvaluation());
                 VolunteerDisplayView d = displayById.get(att.getVolunteerId());
                 if (d != null) {
                     vo.setVolunteerName(d.realName());

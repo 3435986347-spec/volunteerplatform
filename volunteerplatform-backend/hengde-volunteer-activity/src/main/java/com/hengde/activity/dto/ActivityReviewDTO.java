@@ -39,4 +39,9 @@ public class ActivityReviewDTO {
     /** 评价留言（可空） */
     @Size(max = 512, message = "评价留言不超过 512 字")
     private String comment;
+
+    @Size(max = 9, message = "图片最多 9 张")
+    private java.util.List<String> imageUrls;
+    private String videoUrl;
+    private boolean syncCommunity;
 }

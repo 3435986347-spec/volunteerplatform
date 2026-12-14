@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 「我的活动」（参与者视角）验证：仅含已通过报名、详情带考勤/负责人/二维码数据、非本人活动拒绝。
+ * 「我的活动」（参与者视角）验证：列表含待审和已通过报名、详情带考勤/负责人/二维码数据、非本人活动拒绝。
  * MySQL + Redis 由 Testcontainers 起（activity 上下文含 Redisson 依赖）。<b>需本机有 Docker。</b>
  *
  * @author hengde
@@ -60,17 +60,18 @@ class MyActivityServiceTest {
     private VolunteerMapper volunteerMapper;
 
     @Test
-    void myActivities_onlyApprovedEnrollment() {
+    void myActivities_includesPendingEnrollment() {
         Long vid = insertVolunteer();
         Long approved = insertActivity();
         enroll(approved, vid, 1);   // 已通过
         Long pending = insertActivity();
-        enroll(pending, vid, 0);    // 待审核 → 不应出现
+        enroll(pending, vid, 0);
 
         List<MyActivityVO> list = myActivityService.myActivities(vid);
         List<Long> ids = list.stream().map(MyActivityVO::getActivityId).toList();
         assertTrue(ids.contains(approved), "已通过报名的活动应出现");
-        assertTrue(!ids.contains(pending), "未通过报名的活动不应出现");
+        assertTrue(ids.contains(pending), "待审核报名也应显示在待录取列表");
+        assertEquals(0, list.stream().filter(row -> pending.equals(row.getActivityId())).findFirst().orElseThrow().getEnrollmentStatus());
         // 列表卡片「活动地址」（2026-10-23 端到端点出来：此前只有详情带地点，列表那一行是空的）
         assertEquals("雷州市西湖公园南门", list.stream().filter(v -> v.getActivityId().equals(approved))
                 .findFirst().orElseThrow().getLocation());

@@ -21,4 +21,9 @@ public class ActivityLeaderVO {
     private String volunteerName;
     private Long adminUserId;
     private LocalDateTime assignedTime;
+
+    private Integer reviewScore;
+    private String reviewComment;
+    private String reviewMediaUrls;
+    private Long reviewSocialPostId;
 }

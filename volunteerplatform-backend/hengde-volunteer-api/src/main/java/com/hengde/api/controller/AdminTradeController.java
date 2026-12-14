@@ -43,6 +43,15 @@ import java.time.LocalDateTime;
 @RestController
 @RequestMapping("/a/trade")
 public class AdminTradeController {
+    private com.hengde.donate.service.MallOrderService mallOrders;
+    private com.hengde.donate.service.DonationService donations;
+
+    @Autowired
+    public void setBusinessServices(com.hengde.donate.service.MallOrderService mallOrders,
+                                    com.hengde.donate.service.DonationService donations) {
+        this.mallOrders = mallOrders;
+        this.donations = donations;
+    }
 
     private TradeOrderService orderService;
     private TradeRefundService refundService;
@@ -107,6 +116,18 @@ public class AdminTradeController {
     @SaCheckPermission(value = PermissionCode.TRADE_REFUND, type = "admin")
     @PostMapping("/orders/{id}/refund")
     public Result<String> refund(@PathVariable Long id, @Valid @RequestBody TradeDTOs.Refund dto) {
+        TradeOrder order = orderService.requireById(id);
+        Long businessId;
+        try {
+            businessId = Long.valueOf(order.getBizNo());
+        } catch (NumberFormatException invalid) {
+            throw new com.hengde.common.exception.BusinessException("无法关联业务单，请先核对订单");
+        }
+        if (Integer.valueOf(TradeFlow.BIZ_MALL_SHIPPING).equals(order.getBizType())) {
+            mallOrders.requireRefundableBusiness(businessId);
+        } else {
+            donations.requireRefundableBusiness(businessId);
+        }
         return Result.ok(refundService.refund(id, dto, StpAdminUtil.getLoginIdAsLong()));
     }
 

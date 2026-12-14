@@ -228,4 +228,17 @@ class SocialChatTest extends SocialTestSupport {
         d.setDeleteMessage(deleteMessage);
         return d;
     }
+
+    @Test
+    void removingUnreadMessageRefreshesPreviewAndCount() {
+        Long sender = member(), receiver = member();
+        Long first = chatService.send(sender, receiver, send("保留"));
+        Long last = chatService.send(sender, receiver, send("待删除"));
+        chatAdminService.deleteMessage(last, 1L);
+        assertEquals(1, chatService.unreadTotal(receiver));
+        assertEquals("保留", chatService.conversations(receiver, page(10)).getRecords().get(0).getLastContent());
+        chatAdminService.deleteMessage(first, 1L);
+        assertTrue(chatService.conversations(receiver, page(10)).getRecords().isEmpty());
+        assertEquals(0, chatService.unreadTotal(receiver));
+    }
 }

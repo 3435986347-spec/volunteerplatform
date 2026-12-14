@@ -39,4 +39,7 @@ public interface ActivityAttendanceMapper extends BaseMapper<ActivityAttendance>
      */
     @Select("SELECT * FROM activity_attendance WHERE id = #{id} AND is_deleted = 0 FOR UPDATE")
     ActivityAttendance selectByIdForUpdate(@Param("id") Long id);
+    @Select("SELECT COUNT(DISTINCT activity_id) FROM activity_attendance "
+            + "WHERE volunteer_id=#{volunteerId} AND secretary_status=1 AND is_deleted=0")
+    long countConfirmedActivities(@Param("volunteerId") Long volunteerId);
 }

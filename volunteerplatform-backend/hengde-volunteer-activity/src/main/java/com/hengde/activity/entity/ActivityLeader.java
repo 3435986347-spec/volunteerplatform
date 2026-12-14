@@ -39,4 +39,9 @@ public class ActivityLeader extends BaseEntity {
 
     /** 指派时间 */
     private LocalDateTime assignedTime;
+
+    private Integer reviewScore;
+    private String reviewComment;
+    private String reviewMediaUrls;
+    private Long reviewSocialPostId;
 }

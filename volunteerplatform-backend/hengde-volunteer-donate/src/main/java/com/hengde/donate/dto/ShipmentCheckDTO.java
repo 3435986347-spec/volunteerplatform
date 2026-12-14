@@ -27,7 +27,7 @@ public class ShipmentCheckDTO {
     @Schema(description = "逐件核对结果，须覆盖该运单全部待核对物资")
     @NotEmpty(message = "核对结果不能为空")
     @Valid
-    private List<ItemResult> results;
+    private List<@jakarta.validation.constraints.NotNull ItemResult> results;
 
     @Data
     @Schema(description = "单件核对结果")

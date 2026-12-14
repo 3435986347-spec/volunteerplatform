@@ -198,7 +198,14 @@ public class EnrollmentAdminService {
      * <p>用「条件更新」(where status=0) 保证原子性——两个管理员并发审核同一条时，CAS 式更新只会有一条命中，
      * 另一条 affected rows=0 即被拒，避免「先读后写」覆盖。MyBatis-Plus 对 wrapper 更新会自动追加 is_deleted=0。</p>
      */
+    @org.springframework.transaction.annotation.Transactional
     public void approve(Long enrollmentId, Long adminId) {
+        ActivityEnrollment pending = enrollmentMapper.selectById(enrollmentId);
+        if (pending == null) throw new BusinessException("报名记录不存在");
+        Activity activity = activityMapper.readForParticipation(pending.getActivityId());
+        if (activity == null || !Integer.valueOf(ActivityStatus.PUBLISHED).equals(activity.getStatus())) {
+            throw new BusinessException("活动未发布、已取消或已结束，不能批准报名");
+        }
         // 纯 wrapper 更新不触发 MetaObjectHandler 的 update_time 自动填充，故显式 set 以保持公共字段语义一致
         LocalDateTime now = LocalDateTime.now();
         int rows = enrollmentMapper.update(null, Wrappers.<ActivityEnrollment>lambdaUpdate()

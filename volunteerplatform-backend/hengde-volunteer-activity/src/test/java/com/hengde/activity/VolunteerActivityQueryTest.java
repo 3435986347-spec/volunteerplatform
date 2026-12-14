@@ -83,6 +83,19 @@ class VolunteerActivityQueryTest {
     }
 
     @Test
+    void countEachSuccessfulVolunteerDetailOnly() {
+        String kw = "VIEW_" + System.nanoTime();
+        Long id = insertActivity(kw, STATUS_PUBLISHED);
+        insertSlot(id, "上午场");
+        activityService.detailForVolunteer(id);
+        activityService.detailForVolunteer(id, 100L, false);
+        assertEquals(0L, activityService.listForVolunteer(new PageQuery(), kw).getRecords().get(0).getViewCount());
+        activityService.detailForVolunteer(id, 100L);
+        activityService.detailForVolunteer(id, 100L);
+        assertEquals(2L, activityService.listForVolunteer(new PageQuery(), kw).getRecords().get(0).getViewCount());
+    }
+
+    @Test
     void detailForVolunteer_publishedReturnsVoWithSlots() {
         Long id = insertActivity("DETAIL_" + System.nanoTime(), STATUS_PUBLISHED);
         insertSlot(id, "上午场");

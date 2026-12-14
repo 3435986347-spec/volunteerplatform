@@ -540,4 +540,19 @@ class MallImmediateOrderTest {
                     return o;
                 }, id);
     }
+
+    @Test
+    void redemptionSurvivesDeletionAndPriceCannotOverflow() {
+        String qr = "[oss-disabled]/" + MallGoodsService.ADMIN_IMAGE_DIR + "/20261016/" + "a".repeat(32) + ".png";
+        MallGoodsSaveDTO virtual = delivery(1, 0, null, null, null);
+        virtual.setVirtualGoods(1);
+        virtual.setRedeemQrUrl(qr);
+        long spec = goods(virtual, spec("会员资格", 100, 0, 50));
+        MallOrder order = orderService.placeOrder(me, pickupAt(spec, null));
+        goodsService.delete(goodsIdOf(spec));
+        assertEquals(qr, orderService.detailMine(order.getId(), me).getRedeemQrUrl());
+        long costly = goods(delivery(0, 1, null, null, 1), spec("测试", Integer.MAX_VALUE, 0, 5));
+        assertThrows(BusinessException.class, () -> orderService.placeOrder(me, express(costly, MallShippingPayType.POINTS)));
+        assertEquals(900, pointService.balanceOf(me));
+    }
 }

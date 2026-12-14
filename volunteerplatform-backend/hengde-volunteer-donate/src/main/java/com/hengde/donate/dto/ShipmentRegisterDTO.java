@@ -40,5 +40,5 @@ public class ShipmentRegisterDTO {
     @NotEmpty(message = "请至少录入一件物资")
     @Size(max = 200, message = "一个包裹最多录入 200 行物资")
     @Valid
-    private List<DonateItemInputDTO> items;
+    private List<@jakarta.validation.constraints.NotNull DonateItemInputDTO> items;
 }

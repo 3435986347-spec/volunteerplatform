@@ -36,6 +36,7 @@ public class FakePaymentGateway implements PaymentGateway {
     private volatile boolean verificationFails = false;
     private volatile boolean queryFails = false;
     private volatile boolean refundAccepted = true;
+    private volatile boolean refundTimedOut;
 
     @Override
     public boolean enabled() {
@@ -71,9 +72,10 @@ public class FakePaymentGateway implements PaymentGateway {
     @Override
     public RefundResult refund(String outTradeNo, String outRefundNo, int refundFen, int totalFen, String reason) {
         if (!refundAccepted) {
-            throw new PaymentException("渠道拒绝退款（用例故意制造）");
+            throw new RefundRejectedException("渠道拒绝退款（用例故意制造）");
         }
         refunds.add(outRefundNo);
+        if (refundTimedOut) throw new PaymentException("退款响应超时");
         return new RefundResult("wxrefund_" + outRefundNo, true, "{\"stub\":\"refund\"}");
     }
 
@@ -121,6 +123,10 @@ public class FakePaymentGateway implements PaymentGateway {
         this.queryFails = queryFails;
     }
 
+    public void setRefundTimedOut(boolean timedOut) {
+        this.refundTimedOut = timedOut;
+    }
+
     public void setRefundAccepted(boolean refundAccepted) {
         this.refundAccepted = refundAccepted;
     }
@@ -146,6 +152,7 @@ public class FakePaymentGateway implements PaymentGateway {
         verificationFails = false;
         queryFails = false;
         refundAccepted = true;
+        refundTimedOut = false;
     }
 
     /** 极简 JSON 解析：用例拼的报文只有一层扁平的字符串字段，不引第三方库。 */

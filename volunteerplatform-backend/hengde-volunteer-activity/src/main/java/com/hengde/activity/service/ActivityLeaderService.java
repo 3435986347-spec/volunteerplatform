@@ -73,6 +73,7 @@ public class ActivityLeaderService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long assign(Long activityId, Integer leaderType, Long refId, Long adminId) {
+        activityMapper.lockActivity(activityId);
         requireNonReviewActivity(activityId);
         if (refId == null) {
             throw new BusinessException("负责人 id 不能为空");
@@ -103,6 +104,12 @@ public class ActivityLeaderService {
             throw new BusinessException("负责人来源非法（1报名志愿者/2管理团队）");
         }
         try {
+            if (leaderMapper.restore(leader) == 1) {
+                return leaderMapper.selectOne(Wrappers.<ActivityLeader>lambdaQuery()
+                        .eq(ActivityLeader::getActivityId, activityId)
+                        .eq(leader.getVolunteerId() != null, ActivityLeader::getVolunteerId, refId)
+                        .eq(leader.getAdminUserId() != null, ActivityLeader::getAdminUserId, refId)).getId();
+            }
             leaderMapper.insert(leader);
         } catch (DuplicateKeyException e) {
             // 唯一键 uk_act_vol / uk_act_admin：同一活动重复指派同一人
@@ -114,16 +121,28 @@ public class ActivityLeaderService {
     /** 取消指派（按负责人记录 id；校验属于该活动）。 */
     @Transactional(rollbackFor = Exception.class)
     public void remove(Long activityId, Long leaderId) {
+        activityMapper.lockActivity(activityId);
         requireNonReviewActivity(activityId);
         ActivityLeader leader = leaderMapper.selectById(leaderId);
         if (leader == null || !leader.getActivityId().equals(activityId)) {
             throw new BusinessException("负责人记录不存在");
+        }
+        if (leader.getVolunteerId() != null && activityMapper.fullAfterRemoval(activityId, leader.getVolunteerId())) {
+            throw new BusinessException("移除后报名人数将超过场次上限，请先释放名额");
         }
         leaderMapper.deleteById(leaderId);
     }
 
     /** 负责人列表（志愿者负责人带出姓名；管理团队负责人仅出 admin_user.id，名字由 admin 模块自管）。 */
     public List<ActivityLeaderVO> list(Long activityId) {
+        return list(activityId, false);
+    }
+
+    public List<ActivityLeaderVO> listForAdmin(Long activityId) {
+        return list(activityId, true);
+    }
+
+    private List<ActivityLeaderVO> list(Long activityId, boolean withReviews) {
         requireNonReviewActivity(activityId);
         List<ActivityLeader> leaders = leaderMapper.selectList(Wrappers.<ActivityLeader>lambdaQuery()
                 .eq(ActivityLeader::getActivityId, activityId)
@@ -151,6 +170,12 @@ public class ActivityLeaderService {
                 }
             }
             vo.setAssignedTime(l.getAssignedTime());
+            if (withReviews) {
+                vo.setReviewScore(l.getReviewScore());
+                vo.setReviewComment(l.getReviewComment());
+                vo.setReviewMediaUrls(l.getReviewMediaUrls());
+                vo.setReviewSocialPostId(l.getReviewSocialPostId());
+            }
             return vo;
         }).toList();
     }

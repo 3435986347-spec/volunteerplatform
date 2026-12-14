@@ -91,7 +91,11 @@ public class SubAccountService {
         admin.setDepartment(dto.getDepartment());
         admin.setIsSuperAdmin(0);
         admin.setStatus(0);
-        adminUserMapper.insert(admin);
+        try {
+            adminUserMapper.insert(admin);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw new BusinessException("登录账号已存在");
+        }
         return admin.getId();
     }
 
@@ -107,6 +111,8 @@ public class SubAccountService {
     public void delete(Long id) {
         getSubAccountOrThrow(id);
         adminPermissionMapper.physicalDeleteByAdminId(id);
+        adminUserMapper.update(null, Wrappers.<AdminUser>lambdaUpdate().eq(AdminUser::getId, id)
+                .set(AdminUser::getUsername, "deleted:" + id + ":" + java.util.UUID.randomUUID()));
         adminUserMapper.deleteById(id);
     }
 

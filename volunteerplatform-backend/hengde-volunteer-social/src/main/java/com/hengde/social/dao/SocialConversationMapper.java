@@ -60,10 +60,10 @@ public interface SocialConversationMapper extends BaseMapper<SocialConversation>
 
     /** 清空聊天记录：只抬高我这一侧的水位（后台记录一条不少），顺带清我的未读。 */
     @Update("<script>UPDATE social_conversation SET update_time = NOW(), "
-            + "<if test='small'>small_cleared_id = GREATEST(small_cleared_id, #{waterline}), small_unread = 0</if>"
-            + "<if test='!small'>large_cleared_id = GREATEST(large_cleared_id, #{waterline}), large_unread = 0</if>"
+            + "<if test='small'>small_cleared_id = GREATEST(small_cleared_id, COALESCE(last_message_id,0)), small_unread = 0</if>"
+            + "<if test='!small'>large_cleared_id = GREATEST(large_cleared_id, COALESCE(last_message_id,0)), large_unread = 0</if>"
             + " WHERE id = #{id}</script>")
-    int clearHistory(@Param("id") Long id, @Param("small") boolean small, @Param("waterline") long waterline);
+    int clearHistory(@Param("id") Long id, @Param("small") boolean small);
 
     /** 我的会话列表：清空之后没有新消息的不出现（水位 >= 最后一条）。 */
     @Select("SELECT * FROM social_conversation WHERE (small_id = #{me} OR large_id = #{me}) "

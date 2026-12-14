@@ -311,6 +311,7 @@ class MallPickupAndReviewTest {
         Long reviewId = reviewService.submit(VOLUNTEER_ID, orderId, review(1, "不当言论"));
 
         reviewService.delist(reviewId);
+        assertTrue(orderService.detailMine(orderId, VOLUNTEER_ID).getReviewed(), "下架不代表允许重复评价");
         assertTrue(reviewService.listByGoods(GOODS_ID, new PageQuery()).getRecords().isEmpty());
         assertTrue(reviewService.listAll(new PageQuery()).getRecords().isEmpty(),
                 "下架评价也不能出现在全部评价里");

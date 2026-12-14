@@ -182,7 +182,7 @@ public class SocialReviewService {
             int n = levels();
             int level = p.getReviewLevel() + 1;
             requireReviewerAt(adminId, superAdmin, level);
-            if (reviewMapper.countApprovalsBy(postId, adminId) > 0) {
+            if (level > 1 && reviewMapper.countApprovalsBy(postId, adminId, level - 1) > 0) {
                 throw new BusinessException("你已经审过这条帖子的上一级了，这一级要换一个人审");
             }
             int updated = postMapper.update(null, Wrappers.<SocialPost>lambdaUpdate()

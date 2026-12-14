@@ -1,6 +1,7 @@
 package com.hengde.social.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.hengde.activity.service.ActivityReviewCommunity;
 import com.hengde.auth.constant.SanctionScope;
 import com.hengde.common.exception.BusinessException;
 import com.hengde.common.page.PageQuery;
@@ -39,7 +40,23 @@ import java.util.Set;
  * @author hengde
  */
 @Service
-public class SocialPostService {
+public class SocialPostService implements ActivityReviewCommunity {
+
+    @Override
+    public Result save(Long author, Long previousPostId, String title, String comment,
+                       List<String> images, String video, boolean sync) {
+        String text = "【" + title + "】" + (comment == null ? "" : comment.trim());
+        String media = mediaService.toJson(mediaService.validate(text, images, video));
+        if (!sync) return new Result(media, previousPostId);
+        SocialDTOs.PostSave dto = new SocialDTOs.PostSave();
+        dto.setContent(text);
+        dto.setImageUrls(images);
+        dto.setVideoUrl(video);
+        if (previousPostId == null) return new Result(media, publish(author, dto));
+        // 覆盖同一场次的评价不重复发帖，也不重置用户后来设置的可见范围和互动开关。
+        update(author, previousPostId, dto, true);
+        return new Result(media, previousPostId);
+    }
 
     private SocialPostMapper postMapper;
     private SocialLikeMapper likeMapper;
@@ -215,6 +232,10 @@ public class SocialPostService {
 
     /** 修改（只能改自己的）：正文、图片 / 视频、可见性、评论 / 点赞开关；改完重回待审核。 */
     public void update(Long volunteerId, Long postId, SocialDTOs.PostSave dto) {
+        update(volunteerId, postId, dto, false);
+    }
+
+    private void update(Long volunteerId, Long postId, SocialDTOs.PostSave dto, boolean keepSettings) {
         gate.requireActor(volunteerId);
         SocialPost p = fromDto(dto);
         Integer n = transactionTemplate.execute(s -> {
@@ -226,9 +247,9 @@ public class SocialPostService {
                     .set(SocialPost::getContent, p.getContent())
                     .set(SocialPost::getMediaType, p.getMediaType())
                     .set(SocialPost::getMediaUrls, p.getMediaUrls())
-                    .set(SocialPost::getVisibility, p.getVisibility())
-                    .set(SocialPost::getAllowComment, p.getAllowComment())
-                    .set(SocialPost::getAllowLike, p.getAllowLike())
+                    .set(!keepSettings, SocialPost::getVisibility, p.getVisibility())
+                    .set(!keepSettings, SocialPost::getAllowComment, p.getAllowComment())
+                    .set(!keepSettings, SocialPost::getAllowLike, p.getAllowLike())
                     .set(SocialPost::getReviewStatus, SocialCodes.REVIEW_PENDING)
                     .set(SocialPost::getReviewLevel, 0)
                     .set(SocialPost::getKeywordHit, p.getKeywordHit())

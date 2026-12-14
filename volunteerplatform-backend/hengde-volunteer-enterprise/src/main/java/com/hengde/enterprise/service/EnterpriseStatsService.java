@@ -43,7 +43,7 @@ public class EnterpriseStatsService {
     /** 已兑换（下单即占住积分与库存）的赞助商品单数——含还没去取的。 */
     public long countSponsorOrders() {
         return one("SELECT COUNT(*) FROM mall_order o JOIN mall_goods g ON g.id = o.goods_id "
-                + "WHERE o.is_deleted = 0 AND g.sponsor_enterprise_id IS NOT NULL");
+                + "WHERE o.is_deleted = 0 AND g.sponsor_enterprise_id IS NOT NULL AND o.status IN (1, 3, 6)");
     }
 
     /** 已发放（东西到手：现场核销 / 本人确认收货 / 系统自动确认）的赞助商品单数。 */

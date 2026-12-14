@@ -112,6 +112,7 @@ public class ActivityVolunteerDetailVO {
 
     /** 志愿者报名开放时间（前端据此渲染「X 月 X 日开放」或「立即报名」） */
     private LocalDateTime enrollOpenVolunteer;
+    private LocalDateTime viewerEnrollOpen;
 
     /** 管理团队报名开放时间（内部展示「活动报名时间-管理团队」） */
     private LocalDateTime enrollOpenManager;

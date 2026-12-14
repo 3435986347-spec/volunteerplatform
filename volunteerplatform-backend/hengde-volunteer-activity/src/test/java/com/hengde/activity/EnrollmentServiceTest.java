@@ -739,7 +739,8 @@ class EnrollmentServiceTest {
         Long h2 = insertSlot(hist, A_START.plusHours(6), A_START.plusHours(7));
         insertApprovedEnrollment(hist, h1, vid);
         insertApprovedEnrollment(hist, h2, vid);
-
+        confirmParticipation(hist, h1, vid, 60);
+        confirmParticipation(hist, h2, vid, 60);
         Long aid = insertActivity(a -> {
             a.setNeedAudit(0);
             a.setRequireMinJoinCount(2);
@@ -767,7 +768,11 @@ class EnrollmentServiceTest {
         });
         Long slot = insertSlot(aid, A_START, A_START.plusHours(2));
 
-        assertEquals(1, enrollmentService.enroll(aid, List.of(slot), vid), "已参加 2 个不同活动应满足门槛");
+        assertThrows(BusinessException.class, () -> enrollmentService.enroll(aid, List.of(slot), vid),
+                "只有报名通过不能算参加");
+        insertConfirmedAttendance(vid, 60);
+        insertConfirmedAttendance(vid, 60);
+        assertEquals(1, enrollmentService.enroll(aid, List.of(slot), vid), "确认两个活动后满足门槛");
     }
 
     @Test
@@ -1217,9 +1222,13 @@ class EnrollmentServiceTest {
     /** 插入一条「秘书部已确认」的考勤行（计入 sumConfirmedMinutes），用于「已参加时长门槛」测试。 */
     private void insertConfirmedAttendance(Long volunteerId, int minutes) {
         Long histAid = insertActivity(a -> a.setNeedAudit(0));
+        confirmParticipation(histAid, insertSlot(histAid, A_START, A_START.plusHours(2)), volunteerId, minutes);
+    }
+
+    private void confirmParticipation(Long histAid, Long slotId, Long volunteerId, int minutes) {
         ActivityAttendance att = new ActivityAttendance();
         att.setActivityId(histAid);
-        att.setSlotId(insertSlot(histAid, A_START, A_START.plusHours(2)));   // V30
+        att.setSlotId(slotId);
         att.setVolunteerId(volunteerId);
         att.setServiceMinutes(minutes);
         att.setSecretaryStatus(1);

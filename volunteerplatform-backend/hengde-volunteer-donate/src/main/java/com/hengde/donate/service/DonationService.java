@@ -573,6 +573,8 @@ public class DonationService {
         LocalDateTime now = LocalDateTime.now();
         int rows = donationMapper.update(null, Wrappers.<DonateDonation>lambdaUpdate()
                 .eq(DonateDonation::getId, donationId)
+                .isNull(d.getInvoiceFileKey() == null, DonateDonation::getInvoiceFileKey)
+                .eq(d.getInvoiceFileKey() != null, DonateDonation::getInvoiceFileKey, d.getInvoiceFileKey())
                 .eq(DonateDonation::getStatus, DonationFlow.PAID)
                 .in(DonateDonation::getInvoiceStatus, DonationFlow.INVOICE_PENDING, DonationFlow.INVOICE_ISSUED)
                 .set(DonateDonation::getInvoiceStatus, DonationFlow.INVOICE_ISSUED)
@@ -854,6 +856,14 @@ public class DonationService {
 
     static String lockKeyOf(DonateDonation d) {
         return d.getPairRecordId() != null ? pairLockKey(d.getPairRecordId()) : LOCK_PREFIX + "d:" + d.getId();
+    }
+
+    public void requireRefundableBusiness(Long donationId) {
+        DonateDonation donation = requireById(donationId);
+        if (!Objects.equals(donation.getStatus(), DonationFlow.REFUNDED)
+                && !Objects.equals(donation.getStatus(), DonationFlow.CANCELLED)) {
+            throw new BusinessException("请先在捐赠管理中办理退款，再重试渠道退款");
+        }
     }
 
     static String bizNoOf(Long donationId) {

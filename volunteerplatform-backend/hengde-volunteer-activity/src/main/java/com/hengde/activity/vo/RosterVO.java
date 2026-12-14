@@ -25,6 +25,7 @@ public class RosterVO {
 
     @Schema(description = "组织部确认名单的时间（公示开始）；后台预览时未公示为 null")
     private LocalDateTime rosterPublishTime;
+    private boolean visible;
 
     @Schema(description = "活动负责人（不占名额，不一定报了名）")
     private List<Person> leaders = new ArrayList<>();

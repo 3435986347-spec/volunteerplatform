@@ -70,6 +70,7 @@ public class SocialChatAdminService {
     @Autowired
     public void setTransactionManager(PlatformTransactionManager transactionManager) {
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.transactionTemplate.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     /** 会话列表（可按某个志愿者筛）。 */
@@ -130,9 +131,35 @@ public class SocialChatAdminService {
     /** 删一条违规消息（双方都看不到；记录仍在，后台照样列得出来）。 */
     public void deleteMessage(Long messageId, Long adminId) {
         requireOperator(adminId);
-        if (messageId == null || messageMapper.softDelete(messageId) != 1) {
-            throw new BusinessException("消息不存在或已删除");
+        transactionTemplate.executeWithoutResult(tx -> {
+            if (!deleteAndRefresh(messageId)) throw new BusinessException("消息不存在或已删除");
+        });
+    }
+
+    private boolean deleteAndRefresh(Long messageId) {
+        SocialMessage m = messageId == null ? null : messageMapper.selectById(messageId);
+        if (m == null) return false;
+        SocialConversation c = conversationMapper.selectByIdForUpdate(m.getConversationId());
+        if (c == null || messageMapper.softDelete(messageId) != 1) return false;
+        var patch = Wrappers.<SocialConversation>lambdaUpdate().eq(SocialConversation::getId, c.getId());
+        if (messageId.equals(c.getLastMessageId())) {
+            var previous = messageMapper.selectForVolunteer(c.getId(), 0L, null, 1);
+            SocialMessage last = previous.isEmpty() ? null : previous.get(0);
+            patch.set(SocialConversation::getLastMessageId, last == null ? null : last.getId())
+                    .set(SocialConversation::getLastTime, last == null ? null : last.getCreateTime())
+                    .set(SocialConversation::getLastSenderId, last == null ? null : last.getSenderId())
+                    .set(SocialConversation::getLastContent, last == null ? null :
+                            SocialChatService.summary(last.getContent(), last.getImageUrl()));
         }
+        int unread = c.unreadOf(m.getReceiverId());
+        if (unread > 0 && messageMapper.selectCount(Wrappers.<SocialMessage>lambdaQuery()
+                .eq(SocialMessage::getConversationId, c.getId())
+                .eq(SocialMessage::getReceiverId, m.getReceiverId()).gt(SocialMessage::getId, messageId)) < unread) {
+            if (c.isSmall(m.getReceiverId())) patch.set(SocialConversation::getSmallUnread, unread - 1);
+            else patch.set(SocialConversation::getLargeUnread, unread - 1);
+        }
+        conversationMapper.update(null, patch.set(SocialConversation::getUpdateTime, LocalDateTime.now()));
+        return true;
     }
 
     /** 工单队列（关键词命中的插队在前）。 */
@@ -198,7 +225,7 @@ public class SocialChatAdminService {
                 throw new BusinessException("这条工单刚被别人处理过了，请刷新");
             }
             if (valid && Boolean.TRUE.equals(dto.getDeleteMessage()) && r.getMessageId() != null) {
-                messageMapper.softDelete(r.getMessageId());
+                deleteAndRefresh(r.getMessageId());
             }
         });
     }

@@ -90,7 +90,7 @@ public interface DonateShipmentMapper extends BaseMapper<DonateShipment> {
      *
      * <p>推送也刷新 {@code track_query_time}：它就是「最近一次拿到数据的时刻」，否则志愿者一打开页面又去按次付费查询。</p>
      */
-    @Update("UPDATE donate_shipment SET track_state = #{state}, track_last_context = #{lastContext}, "
+    @Update("UPDATE donate_shipment SET track_stale = 0, track_state = #{state}, track_last_context = #{lastContext}, "
             + "track_last_time = #{lastTime}, track_json = #{json}, track_query_time = #{now}, push_time = #{now}, "
             + "track_done = CASE WHEN #{done} = 1 THEN 1 ELSE track_done END, update_time = #{now} "
             + "WHERE id = #{id} AND is_deleted = 0 "
@@ -127,10 +127,12 @@ public interface DonateShipmentMapper extends BaseMapper<DonateShipment> {
      * 写入一次物流查询的快照。<b>只动 track_* 列</b>，不读实体再整行写回——
      * 同一时刻管理员可能正在扫码确认到货，整行写回会把状态盖回「已寄出」。
      */
-    @Update("UPDATE donate_shipment SET track_state = #{state}, track_last_context = #{lastContext}, "
+    @Update("UPDATE donate_shipment SET track_stale = 0, track_state = #{state}, track_last_context = #{lastContext}, "
             + "track_last_time = #{lastTime}, track_json = #{json}, track_query_time = #{queryTime}, "
             + "track_done = CASE WHEN #{done} = 1 THEN 1 ELSE track_done END, update_time = #{queryTime} "
-            + "WHERE id = #{id} AND is_deleted = 0")
+            + "WHERE id = #{id} AND is_deleted = 0 AND track_done = 0 "
+            + "AND (track_last_time IS NULL OR (#{lastTime} IS NOT NULL AND track_last_time <= #{lastTime})) "
+            + "AND (track_query_time IS NULL OR track_query_time <= #{queryTime})")
     int updateTrack(@Param("id") Long id, @Param("state") Integer state, @Param("lastContext") String lastContext,
                     @Param("lastTime") LocalDateTime lastTime, @Param("json") String json,
                     @Param("queryTime") LocalDateTime queryTime, @Param("done") int done);
@@ -163,8 +165,15 @@ public interface DonateShipmentMapper extends BaseMapper<DonateShipment> {
             + "WHERE id = #{id} AND is_deleted = 0 FOR UPDATE")
     DonateShipment selectHeadForUpdate(@Param("id") Long id);
 
+    /** 超过追踪期限只停止轮询，不视为查询失败。 */
+    @Update("UPDATE donate_shipment SET track_query_time = #{now}, track_done = 1 "
+            + "WHERE id = #{id} AND is_deleted = 0 AND track_done = 0 "
+            + "AND (track_query_time IS NULL OR track_query_time < #{now})")
+    int retireTrack(@Param("id") Long id, @Param("now") LocalDateTime now);
+
     /** 查询失败也要记下查询时间，否则一个查不到的单号会在每一轮都排在队首，把别的单挤掉。 */
-    @Update("UPDATE donate_shipment SET track_query_time = #{queryTime}, "
-            + "track_done = CASE WHEN #{done} = 1 THEN 1 ELSE track_done END WHERE id = #{id} AND is_deleted = 0")
+    @Update("UPDATE donate_shipment SET track_query_time = #{queryTime}, track_stale = 1, track_done = #{done} "
+            + "WHERE id = #{id} AND is_deleted = 0 AND track_done = 0 "
+            + "AND (track_query_time IS NULL OR track_query_time < #{queryTime})")
     int touchTrackQuery(@Param("id") Long id, @Param("queryTime") LocalDateTime queryTime, @Param("done") int done);
 }

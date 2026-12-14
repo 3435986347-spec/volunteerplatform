@@ -92,7 +92,7 @@ public class ActivityManageAdminController {
     @SaCheckPermission(value = {PermissionCode.ACTIVITY_MANAGE, PermissionCode.ACTIVITY_LEADER_ASSIGN}, mode = SaMode.OR, type = "admin")
     @GetMapping("/activities/{id}/leaders")
     public Result<List<ActivityLeaderVO>> leaders(@PathVariable Long id) {
-        return Result.ok(activityLeaderService.list(id));
+        return Result.ok(activityLeaderService.listForAdmin(id));
     }
 
     @Operation(summary = "取消指派")

@@ -354,4 +354,49 @@ class ActivityBackfillServiceTest {
         t.setSlots(List.of(slot));
         return t;
     }
+
+    @Test
+    void protectHistoryAndCancelledBackfills(@Autowired com.hengde.activity.service.ActivityChangeService changes) {
+        Long id = insertActivity(2, 1, 10);
+        Long slot = insertSlot(id, at(9), at(10));
+        String phone = uniquePhone();
+        Long volunteer = insertVolunteer("历史", phone, null);
+        backfillService.approve(backfillService.requestBackfill(id, req(phone, null, null, slot), REQUESTER), null, AUDITOR);
+        Long attendance = loadAttendance(id, volunteer).getId();
+        assertThrows(BusinessException.class,
+                () -> changes.requestChange(attendance, 3, "11", "复核", REQUESTER));
+        Long active = insertActivity(1, 0, 10);
+        Long pending = backfillService.requestBackfill(active,
+                req(phone, null, null, insertSlot(active, at(9), at(10))), REQUESTER);
+        activityService.cancel(active, "取消");
+        assertThrows(BusinessException.class, () -> backfillService.approve(pending, null, AUDITOR));
+        assertNull(loadAttendance(active, volunteer));
+    }
+
+    @Test
+    void reassignAndRemoveLeaderRespectQuota(@Autowired com.hengde.activity.service.ActivityLeaderService leaders,
+                                             @Autowired com.hengde.activity.service.EnrollmentService enrollment) {
+        Long id = insertActivity(1, 0, 10);
+        Long assigned = leaders.assign(id, 2, ADMIN, ADMIN);
+        leaders.remove(id, assigned);
+        assertEquals(assigned, leaders.assign(id, 2, ADMIN, ADMIN));
+        Activity activity = activityMapper.selectById(id);
+        LocalDateTime start = LocalDateTime.now().plusDays(2);
+        activity.setStartTime(start);
+        activity.setEndTime(start.plusHours(2));
+        activity.setEnrollDeadline(start);
+        activity.setNeedAudit(0);
+        activityMapper.updateById(activity);
+        Long slotId = insertSlot(id, start, start.plusHours(2));
+        ActivitySlot slot = slotMapper.selectById(slotId);
+        slot.setNeedCount(1);
+        slotMapper.updateById(slot);
+        Long first = insertVolunteer("一", uniquePhone(), null);
+        Long second = insertVolunteer("二", uniquePhone(), null);
+        enrollment.enroll(id, List.of(slotId), first);
+        Long leader = leaders.assign(id, 1, first, ADMIN);
+        enrollment.enroll(id, List.of(slotId), second);
+        assertThrows(BusinessException.class, () -> leaders.remove(id, leader));
+        assertTrue(leaders.isVolunteerLeader(id, first));
+    }
 }

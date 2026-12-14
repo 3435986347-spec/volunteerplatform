@@ -71,6 +71,15 @@ public interface PaymentGateway {
      */
     CallbackResult verifyAndDecrypt(CallbackHeaders headers, String body);
 
+    default CallbackResult verifyRefund(CallbackHeaders headers, String body) {
+        return verifyAndDecrypt(headers, body);
+    }
+
+    /** 渠道明确拒绝，网络异常不属于此类。 */
+    class RefundRejectedException extends PaymentException {
+        public RefundRejectedException(String message) { super(message); }
+    }
+
     /** 下单结果。 */
     record PrepayResult(String prepayId, String paySign, String nonceStr, String timeStamp, String signType) {
     }

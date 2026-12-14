@@ -33,4 +33,8 @@ public class EnterpriseQueryService {
     public EnterpriseAccount find(Long enterpriseId) {
         return enterpriseId == null ? null : accountMapper.selectById(enterpriseId);
     }
+    public void lockForSponsorship(Long id) {
+        if (id != null) accountMapper.selectOne(com.baomidou.mybatisplus.core.toolkit.Wrappers.<EnterpriseAccount>lambdaQuery()
+                .eq(EnterpriseAccount::getId, id).last("FOR SHARE"));
+    }
 }

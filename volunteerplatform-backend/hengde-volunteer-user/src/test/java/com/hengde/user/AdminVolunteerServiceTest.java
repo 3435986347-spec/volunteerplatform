@@ -56,7 +56,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Import({TestcontainersConfig.class, RedisTestcontainersConfig.class})
 class AdminVolunteerServiceTest {
 
-    private static final AtomicLong SEQ = new AtomicLong();
+    // 与共享同一个测试库的 MyProfileServiceTest 分开使用手机号段，避免依赖执行顺序。
+    private static final AtomicLong SEQ = new AtomicLong(60_000_000L);
 
     private AdminVolunteerService service;
     private VolunteerMapper volunteerMapper;
@@ -231,6 +232,30 @@ class AdminVolunteerServiceTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.updateBy(id, baseUpdate("改名"), sub));
         assertTrue(ex.getMessage().contains("超级管理员"), "user:edit 写死仅超管");
+    }
+
+    @Test
+    void assignmentChecksPermissionAndCapacityUnderSquadLock() {
+        Long admin = insertSuperAdmin();
+        Long other = insertSubAdmin();
+        VolunteerSquad squad = new VolunteerSquad();
+        squad.setName("测试上限_" + System.nanoTime());
+        squad.setType("学校");
+        squad.setStatus(1);
+        squad.setMemberLimit(1);
+        squadMapper.insert(squad);
+        Long first = insertRegistered("入队", "137" + String.format("%08d", SEQ.incrementAndGet()), null, "学校", null);
+        Long second = insertRegistered("未入队", "137" + String.format("%08d", SEQ.incrementAndGet()), null, "学校", null);
+        VolunteerUpdateDTO dto = baseUpdate("志愿者");
+        dto.setSquadId(squad.getId());
+        service.updateBy(first, dto, admin);
+        service.updateBy(first, dto, admin);
+        assertThrows(BusinessException.class, () -> service.updateBy(second, dto, admin));
+        assertNull(volunteerMapper.selectById(second).getSquadId());
+        dto.setSquadId(Long.MAX_VALUE);
+        assertTrue(assertThrows(BusinessException.class, () -> service.updateBy(second, dto, other))
+                .getMessage().contains("超级管理员"));
+        assertThrows(BusinessException.class, () -> service.updateBy(second, dto, admin));
     }
 
     @Test

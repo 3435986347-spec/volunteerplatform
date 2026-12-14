@@ -73,6 +73,25 @@ class TradeRefundServiceTest {
     }
 
     @Test
+    void timeoutKeepsRefundPendingUntilMatchingCallback() {
+        String order = paidOrder(700);
+        gateway.setRefundTimedOut(true);
+        String refundNo = refundService.refund(orderId(order), refund(500, "部分退"), ADMIN);
+        assertEquals(500, refundedOf(order));
+        assertEquals(TradeFlow.REFUND_PROCESSING, refundStatusOf(refundNo));
+        assertThrows(BusinessException.class, () -> refundService.refund(orderId(order), refund(500, "重复退"), ADMIN));
+        var wrongOrder = new com.hengde.trade.gateway.PaymentGateway.CallbackResult(
+                "REFUND", "other", null, refundNo, "late", true, 500, LocalDateTime.now(), null, "{}");
+        assertThrows(BusinessException.class, () -> refundService.applyVerifiedResult(wrongOrder));
+        var success = new com.hengde.trade.gateway.PaymentGateway.CallbackResult(
+                "REFUND", order, null, refundNo, "late", true, 500, LocalDateTime.now(), null, "{}");
+        refundService.applyVerifiedResult(success);
+        refundService.applyVerifiedResult(success);
+        assertEquals(TradeFlow.REFUND_SUCCESS, refundStatusOf(refundNo));
+        assertEquals(500, refundedOf(order));
+    }
+
+    @Test
     void refundWithoutAmount_refundsTheWholeRemainder() {
         String outTradeNo = paidOrder(450);
         refundService.refund(orderId(outTradeNo), refund(null, "整单退"), ADMIN);
@@ -86,6 +105,10 @@ class TradeRefundServiceTest {
         String outRefundNo = refundService.refund(orderId(outTradeNo), refund(600, "整单退"), ADMIN);
         assertEquals(600, refundedOf(outTradeNo), "发起时就占住额度——渠道那边已经受理了，本地不能装作没退");
 
+        var mismatch = new com.hengde.trade.gateway.PaymentGateway.CallbackResult(
+                "REFUND", outTradeNo, null, outRefundNo, "wxr-1", true, 599, LocalDateTime.now(), null, "{}");
+        assertThrows(BusinessException.class, () -> refundService.applyVerifiedResult(mismatch));
+        assertEquals(TradeFlow.REFUND_PROCESSING, refundStatusOf(outRefundNo));
         refundService.applyRefundResult(outRefundNo, "wxr-1", true, LocalDateTime.now().withNano(0), "{}");
         assertEquals(TradeFlow.REFUND_SUCCESS, refundStatusOf(outRefundNo));
 

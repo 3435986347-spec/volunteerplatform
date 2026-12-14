@@ -22,7 +22,7 @@ public interface SocialReviewMapper {
 
     /** 级数调低之后，已经过够新级数的待审帖直接算通过（否则再也没有「下一级」能审它）。 */
     @Update("UPDATE social_post SET review_status = 1, update_time = NOW() "
-            + "WHERE review_status = 0 AND is_deleted = 0 AND author_type = 1 AND review_level >= #{levels}")
+            + "WHERE review_status = 0 AND is_deleted = 0 AND review_level >= #{levels}")
     int completeReachedLevels(@Param("levels") int levels);
 
     @Insert("INSERT INTO social_review_log (post_id, level, admin_user_id, action, reason, create_time) "
@@ -30,6 +30,8 @@ public interface SocialReviewMapper {
     int insertLog(@Param("postId") Long postId, @Param("level") int level, @Param("adminId") Long adminId,
                   @Param("action") int action, @Param("reason") String reason);
 
-    @Select("SELECT COUNT(*) FROM social_review_log WHERE post_id = #{postId} AND admin_user_id = #{adminId} AND action = 1")
-    long countApprovalsBy(@Param("postId") Long postId, @Param("adminId") Long adminId);
+    // 当前轮通过记录恰好为 review_level 条。保留上轮日志，但不拿它限制改帖后的新一轮。
+    @Select("SELECT COUNT(*) FROM (SELECT admin_user_id FROM social_review_log WHERE post_id=#{postId} "
+            + "AND action=1 ORDER BY id DESC LIMIT #{levels}) recent WHERE admin_user_id=#{adminId}")
+    long countApprovalsBy(@Param("postId") Long postId, @Param("adminId") Long adminId, @Param("levels") int levels);
 }

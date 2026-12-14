@@ -55,6 +55,8 @@ class DonateTrackServiceTest {
     @Autowired
     private DonateTrackService trackService;
     @Autowired
+    private com.hengde.donate.dao.DonateShipmentMapper shipmentMapper;
+    @Autowired
     private DonateShipmentService shipmentService;
     @Autowired
     private BookCampaignService campaignService;
@@ -121,6 +123,7 @@ class DonateTrackServiceTest {
         assertTrue(t.isStale(), "外部不可用时返回旧快照并如实标注");
         assertEquals("快件已揽收", t.getLastContext());
         assertEquals(1, t.getNodes().size());
+        assertTrue(trackService.trackForDonor(s.getId(), donor).isStale(), "命中旧缓存不能变成最新");
         LocalDateTime touched = jdbc.queryForObject("SELECT track_query_time FROM donate_shipment WHERE id = ?",
                 LocalDateTime.class, s.getId());
         assertTrue(touched.isAfter(LocalDateTime.now().minusMinutes(5)),
@@ -169,6 +172,20 @@ class DonateTrackServiceTest {
 
         assertFalse(fake.nos.contains(no), "寄出超过上限天数的不再查——一个填错的单号不能被查一辈子");
         assertEquals(1, trackDone(old.getId()));
+        assertFalse(trackService.trackForDonor(old.getId(), donor).isStale(), "到期停查不是渠道报错");
+    }
+
+    @Test
+    void lateQueryCannotReplaceDeliveredSnapshotOrMarkItStale() {
+        Long id = register().getId();
+        LocalDateTime time = LocalDateTime.now().withNano(0);
+        assertEquals(1, shipmentMapper.updateTrack(id, 3, "已签收", time, "[]", time, 1));
+        assertEquals(0, shipmentMapper.updateTrack(id, 0, "运输中", time, "[]", time.plusSeconds(1), 0));
+        assertEquals(0, shipmentMapper.touchTrackQuery(id, time.plusSeconds(2), 0));
+        var result = trackService.trackForDonor(id, donor);
+        assertEquals("已签收", result.getLastContext());
+        assertFalse(result.isStale());
+        assertEquals(0, fake.calls.get());
     }
 
     @Test

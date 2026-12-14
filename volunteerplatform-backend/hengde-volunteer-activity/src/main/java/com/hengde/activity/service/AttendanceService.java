@@ -16,6 +16,7 @@ import com.hengde.activity.dao.ActivityEnrollmentMapper;
 import com.hengde.activity.dao.ActivityLeaderMapper;
 import com.hengde.activity.dao.ActivityMapper;
 import com.hengde.activity.dao.ActivityViolationMapper;
+import com.hengde.activity.dto.LeaderActivityReviewDTO;
 import com.hengde.activity.entity.Activity;
 import com.hengde.activity.entity.ActivityAttendance;
 import com.hengde.activity.entity.ActivitySlot;
@@ -102,6 +103,12 @@ public class AttendanceService {
     private VolunteerQueryService volunteerQueryService;
     private SmsNotifyService smsNotifyService;
     private ActivityProperties activityProperties;
+    private ActivityReviewCommunity reviewCommunity;
+
+    @Autowired(required = false)
+    public void setReviewCommunity(ActivityReviewCommunity reviewCommunity) {
+        this.reviewCommunity = reviewCommunity;
+    }
 
     @Autowired
     public void setActivityMapper(ActivityMapper activityMapper) {
@@ -240,6 +247,7 @@ public class AttendanceService {
         //    需求（Row 41 / Row 73 / P109）只说「限制其使用」，没有要求撤销既有报名；
         //    真要清退应当是一次显式的、看得见的操作，不是处罚的隐藏副作用。
         sanctionQueryService.assertNotRestricted(volunteerId, SanctionScope.ACTIVITY, "签到");
+        activityMapper.readForParticipation(activityId);
         Activity a = requirePublished(activityId);
         if (a.getLat() == null || a.getLng() == null) {
             throw new BusinessException("活动未设置签到坐标，无法签到");
@@ -273,6 +281,8 @@ public class AttendanceService {
 
         ActivityAttendance att = findAttendance(activityId, slotId, volunteerId);
         if (att != null) {
+            att = attendanceMapper.selectByIdForUpdate(att.getId());
+            if (att == null) throw new BusinessException("考勤已变化，请刷新重试");
             if (att.getCheckInTime() != null) {
                 throw new BusinessException("您已签到");
             }
@@ -310,10 +320,12 @@ public class AttendanceService {
         if (status == null || status < ATTEND_NORMAL || status > ATTEND_ABSENT) {
             throw new BusinessException("到位状态非法（1正常/2请假/3迟到/4缺席）");
         }
+        activityMapper.readForParticipation(activityId);
         requirePublished(activityId);
         requireApprovedEnrollmentOfSlot(activityId, slotId, volunteerId, "该志愿者未报名该时间段或报名未通过");
 
         ActivityAttendance att = findAttendance(activityId, slotId, volunteerId);
+        if (att != null) att = requireUnsettled(attendanceMapper.selectByIdForUpdate(att.getId()));
         boolean isNew = att == null;
         if (isNew) {
             att = newAttendance(activityId, slotId, volunteerId);
@@ -326,7 +338,7 @@ public class AttendanceService {
             try {
                 attendanceMapper.insert(att);
             } catch (DuplicateKeyException e) {
-                att = findAttendance(activityId, slotId, volunteerId);
+                att = requireUnsettled(readAfterDuplicate(activityId, slotId, volunteerId));
                 att.setAttendStatus(status);
                 if (Integer.valueOf(ATTEND_ABSENT).equals(status) || Integer.valueOf(ATTEND_LEAVE).equals(status)) {
                     att.setServiceMinutes(0);
@@ -339,6 +351,26 @@ public class AttendanceService {
         if (Integer.valueOf(ATTEND_ABSENT).equals(status)) {
             autoAbsentViolation(activityId, slotId, volunteerId, operatorId);
         }
+    }
+
+    private ActivityAttendance requireUnsettled(ActivityAttendance att) {
+        if (att == null) throw new BusinessException("考勤已变化，请刷新重试");
+        if (Integer.valueOf(com.hengde.activity.constant.SecretaryStatus.CONFIRMED).equals(att.getSecretaryStatus())
+                || Integer.valueOf(com.hengde.activity.constant.PointsStatus.GRANTED).equals(att.getPointsStatus())) {
+            throw new BusinessException("已结算的考勤请通过变更审核修改");
+        }
+        return att;
+    }
+
+    // 唯一键冲突后行已存在，必须读取最新记录，不能沿用事务开始时的快照。
+    private ActivityAttendance readAfterDuplicate(Long activityId, Long slotId, Long volunteerId) {
+        ActivityAttendance att = attendanceMapper.selectOne(Wrappers.<ActivityAttendance>lambdaQuery()
+                .eq(ActivityAttendance::getActivityId, activityId)
+                .eq(ActivityAttendance::getSlotId, slotId)
+                .eq(ActivityAttendance::getVolunteerId, volunteerId)
+                .last("LIMIT 1 FOR UPDATE"));
+        if (att == null) throw new BusinessException("考勤已变化，请刷新重试");
+        return att;
     }
 
     /** 负责人记录违规，返回违规记录 id。 */
@@ -550,6 +582,12 @@ public class AttendanceService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void submitReview(Long activityId, Long slotId, Long volunteerId, Integer activityScore, Integer leaderScore, String comment) {
+        submitReview(activityId, slotId, volunteerId, activityScore, leaderScore, comment, null, null, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void submitReview(Long activityId, Long slotId, Long volunteerId, Integer activityScore,
+                             Integer leaderScore, String comment, List<String> images, String video, boolean sync) {
         Activity a = requirePublished(activityId);
         ActivitySlot slot = requireSlotOfActivity(activityId, slotId);
         if (!isSlotEnded(a, slot)) {
@@ -560,13 +598,52 @@ public class AttendanceService {
         // 要求「实际签到」才能评价：负责人评价/标记请假缺席都会补建考勤行（无 check_in_time），
         // 仅判 att != null 会让未到场者也能评价，故以 check_in_time 作实际参加凭据。
         ActivityAttendance att = findAttendance(activityId, slotId, volunteerId);
+        if (att != null) att = attendanceMapper.selectByIdForUpdate(att.getId());
         if (att == null || att.getCheckInTime() == null) {
             throw new BusinessException("您未实际参加（签到）该活动，无法评价");
         }
-        att.setVolActivityScore(activityScore);
-        att.setVolLeaderScore(leaderScore);
-        att.setVolComment(comment);
-        attendanceMapper.updateById(att);
+        ActivityReviewCommunity.Result saved = saveReviewMedia(volunteerId, att.getVolSocialPostId(),
+                a.getTitle(), comment, images, video, sync);
+        attendanceMapper.update(null, Wrappers.<ActivityAttendance>lambdaUpdate()
+                .eq(ActivityAttendance::getId, att.getId())
+                .set(ActivityAttendance::getVolActivityScore, activityScore)
+                .set(ActivityAttendance::getVolLeaderScore, leaderScore)
+                .set(ActivityAttendance::getVolComment, comment)
+                .set(ActivityAttendance::getVolMediaUrls, saved.mediaJson())
+                .set(ActivityAttendance::getVolSocialPostId, saved.postId()));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void submitLeaderReview(Long activityId, Long volunteerId, LeaderActivityReviewDTO dto) {
+        // 与负责人指派、移除共用活动锁，同一次指派只有一份评价和一个同步帖。
+        Activity a = activityMapper.lockActivity(activityId);
+        if (a == null || !Integer.valueOf(ACTIVITY_PUBLISHED).equals(a.getStatus())) {
+            throw new BusinessException("活动不存在");
+        }
+        ActivityLeader leader = leaderMapper.selectOne(Wrappers.<ActivityLeader>lambdaQuery()
+                .eq(ActivityLeader::getActivityId, activityId)
+                .eq(ActivityLeader::getLeaderType, LEADER_TYPE_VOLUNTEER)
+                .eq(ActivityLeader::getVolunteerId, volunteerId));
+        if (leader == null) throw new BusinessException("您不是该活动的负责人");
+        if (!isEnded(a)) throw new BusinessException("活动尚未结束，暂不能评价");
+        requireScore(dto.getActivityScore(), "活动评分");
+        ActivityReviewCommunity.Result saved = saveReviewMedia(volunteerId, leader.getReviewSocialPostId(),
+                a.getTitle(), dto.getComment(), dto.getImageUrls(), dto.getVideoUrl(), dto.isSyncCommunity());
+        leaderMapper.update(null, Wrappers.<ActivityLeader>lambdaUpdate()
+                .eq(ActivityLeader::getId, leader.getId())
+                .set(ActivityLeader::getReviewScore, dto.getActivityScore())
+                .set(ActivityLeader::getReviewComment, dto.getComment())
+                .set(ActivityLeader::getReviewMediaUrls, saved.mediaJson())
+                .set(ActivityLeader::getReviewSocialPostId, saved.postId()));
+    }
+
+    private ActivityReviewCommunity.Result saveReviewMedia(Long volunteerId, Long postId,
+            String title, String comment, List<String> images, String video, boolean sync) {
+        if (sync || (images != null && !images.isEmpty()) || video != null) {
+            if (reviewCommunity == null) throw new BusinessException("社区服务暂不可用");
+            return reviewCommunity.save(volunteerId, postId, title, comment, images, video, sync);
+        }
+        return new ActivityReviewCommunity.Result(null, postId);
     }
 
     /**
@@ -574,6 +651,7 @@ public class AttendanceService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void leaderEvaluate(Long activityId, Long slotId, Long volunteerId, String evaluation, Long operatorId) {
+        activityMapper.readForParticipation(activityId);
         requirePublished(activityId);
         requireApprovedEnrollmentOfSlot(activityId, slotId, volunteerId, "该志愿者未报名该时间段或报名未通过");
         ActivityAttendance att = findAttendance(activityId, slotId, volunteerId);
@@ -584,11 +662,12 @@ public class AttendanceService {
                 attendanceMapper.insert(att);
                 return;
             } catch (DuplicateKeyException e) {
-                att = findAttendance(activityId, slotId, volunteerId);
+                att = readAfterDuplicate(activityId, slotId, volunteerId);
             }
         }
-        att.setLeaderEvaluation(evaluation);
-        attendanceMapper.updateById(att);
+        attendanceMapper.update(null, Wrappers.<ActivityAttendance>lambdaUpdate()
+                .eq(ActivityAttendance::getId, att.getId())
+                .set(ActivityAttendance::getLeaderEvaluation, evaluation));
     }
 
     /**
@@ -891,7 +970,7 @@ public class AttendanceService {
      *
      * <p>场次未设 {@code end_time} 时退回活动 {@code end_time}，与旧行为一致。</p>
      */
-    private boolean isSlotEnded(Activity a, ActivitySlot slot) {
+    static boolean isSlotEnded(Activity a, ActivitySlot slot) {
         if (Integer.valueOf(RUN_ENDED).equals(a.getRunStatus())) {
             return true;
         }

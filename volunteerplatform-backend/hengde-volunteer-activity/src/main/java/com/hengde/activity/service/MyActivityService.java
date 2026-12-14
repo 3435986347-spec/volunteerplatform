@@ -87,14 +87,14 @@ public class MyActivityService {
     }
 
     /**
-     * 我的活动列表——<b>按场次</b>列出：本人已通过报名的每一个场次一条（按活动开始时间倒序）。
+     * 我的活动列表——<b>按场次</b>列出：本人待审核或已通过报名的每一个场次一条（按活动开始时间倒序）。
      *
      * <p><b>V30 变更</b>：此前按活动聚合，一人报同一活动两场时
      * {@code map.put(activityId, att)} 会让<b>后一条静默覆盖前一条</b>，
      * 界面只显示其中一场且不确定是哪一场。依据原型 P15／P92，考勤本就是场次粒度，故改为逐场次返回。</p>
      */
     public List<MyActivityVO> myActivities(Long volunteerId) {
-        List<ActivityEnrollment> enrolls = approvedEnrollments(volunteerId);
+        List<ActivityEnrollment> enrolls = activeEnrollments(volunteerId);
         if (enrolls.isEmpty()) {
             return List.of();
         }
@@ -124,12 +124,22 @@ public class MyActivityService {
                     fillBase(vo, activityById.get(aid), attBySlot.get(attKey(aid, e.getSlotId())),
                             violationCnt.getOrDefault(attKey(aid, e.getSlotId()), 0), leaderNames(aid));
                     vo.setSlotId(e.getSlotId());
+                    vo.setEnrollmentStatus(e.getStatus());
+                    if (Integer.valueOf(ENROLL_APPROVED).equals(e.getStatus())) {
+                        vo.setEmergencyPhone(activityProperties.getEmergencyPhone());
+                    }
                     vo.setEnrollTime(e.getEnrollTime());
                     ActivitySlot s = slotById.get(e.getSlotId());
                     if (s != null) {
                         vo.setSlotProjectName(s.getProjectName());
                         vo.setSlotStartTime(s.getStartTime());
                         vo.setSlotEndTime(s.getEndTime());
+                        Activity a = activityById.get(aid);
+                        ActivityAttendance att = attBySlot.get(attKey(aid, s.getId()));
+                        vo.setCanConfirmHome(Integer.valueOf(ENROLL_APPROVED).equals(e.getStatus())
+                                && Integer.valueOf(com.hengde.activity.constant.ActivityStatus.PUBLISHED).equals(a.getStatus())
+                                && att != null && att.getCheckInTime() != null && att.getConfirmHomeTime() == null
+                                && AttendanceService.isSlotEnded(a, s));
                     }
                     return vo;
                 }).toList();
@@ -163,6 +173,10 @@ public class MyActivityService {
         vo.setEmergencyPhone(activityProperties.getEmergencyPhone());
         // 场次回填：列表行有这几项，详情不能反而没有（否则前端从列表点进详情会丢失「这是哪一场」）。
         vo.setSlotId(slotId);
+        vo.setEnrollmentStatus(enrollment.getStatus());
+        vo.setCanConfirmHome(att != null && att.getCheckInTime() != null && att.getConfirmHomeTime() == null
+                && Integer.valueOf(com.hengde.activity.constant.ActivityStatus.PUBLISHED).equals(a.getStatus())
+                && AttendanceService.isSlotEnded(a, slot));
         vo.setEnrollTime(enrollment.getEnrollTime());
         vo.setSlotProjectName(slot.getProjectName());
         vo.setSlotStartTime(slot.getStartTime());
@@ -241,10 +255,10 @@ public class MyActivityService {
         return map;
     }
 
-    private List<ActivityEnrollment> approvedEnrollments(Long volunteerId) {
+    private List<ActivityEnrollment> activeEnrollments(Long volunteerId) {
         return enrollmentMapper.selectList(Wrappers.<ActivityEnrollment>lambdaQuery()
                 .eq(ActivityEnrollment::getVolunteerId, volunteerId)
-                .eq(ActivityEnrollment::getStatus, ENROLL_APPROVED));
+                .in(ActivityEnrollment::getStatus, EnrollmentStatus.PENDING, ENROLL_APPROVED));
     }
 
     /**
