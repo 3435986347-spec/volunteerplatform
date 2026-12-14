@@ -11,6 +11,7 @@ import com.hengde.social.constant.SocialCodes;
 import com.hengde.social.dao.SocialPostMapper;
 import com.hengde.social.dto.SocialDTOs;
 import com.hengde.social.entity.SocialPost;
+import com.hengde.social.service.HotRankService;
 import com.hengde.social.service.SocialCommentService;
 import com.hengde.social.service.SocialInteractionService;
 import com.hengde.social.service.SocialMediaService;
@@ -165,6 +166,58 @@ class SocialCoreTest extends SocialTestSupport {
                 .map(SocialVOs.Post::getId).collect(Collectors.toSet());
         assertTrue(inFeed.contains(open));
         assertFalse(inFeed.contains(hidden) || inFeed.contains(myFollowing) || inFeed.contains(myFollowers), "帖子流不漏受限帖子");
+    }
+
+    @Test
+    void hotFeedFiltersBeforePagingAndKeepsRank(@Autowired HotRankService hot) {
+        Long author = member(), viewer = member();
+        Long first = postService.publish(author, text("最热甲"));
+        Long second = postService.publish(author, text("最热乙"));
+        Long hidden = postService.publish(author, withVisibility("仅本人", SocialCodes.VISIBLE_SELF));
+        for (int i = 0; i < 10; i++) {
+            hot.bumpComment(first);
+            hot.bumpComment(second);
+            hot.bumpComment(hidden);
+        }
+        hot.bumpLike(first);
+        hot.bumpShare(hidden);
+        var one = page(1);
+        var top = postService.feed(viewer, "hot", null, one);
+        assertEquals(first, top.getRecords().get(0).getId());
+        one.setPage(2);
+        assertEquals(second, postService.feed(viewer, "hot", null, one).getRecords().get(0).getId());
+        userService.block(author, viewer);
+        one.setPage(Integer.MAX_VALUE);
+        var end = postService.feed(viewer, "hot", null, one);
+        assertTrue(end.getRecords().isEmpty());
+        assertEquals(top.getTotal() - 2, end.getTotal());
+    }
+
+    @Test
+    void followingFiltersBeforePagingAndKeepsNewestFirst() {
+        Long viewer = member(), author = member(), blocked = member();
+        userService.follow(viewer, author);
+        userService.follow(viewer, blocked);
+        String tag = "关注流" + SEQ.incrementAndGet();
+        Long older = postService.publish(author, text(tag));
+        Long newer = postService.publish(author, text(tag));
+        postService.publish(author, withVisibility(tag, SocialCodes.VISIBLE_SELF));
+        postService.publish(blocked, text(tag));
+        postService.publish(author, text("不含检索词"));
+        userService.block(blocked, viewer);
+        var query = page(1);
+        var first = postService.feed(viewer, "following", tag, query);
+        assertEquals(2, first.getTotal());
+        assertEquals(newer, first.getRecords().get(0).getId());
+        query.setPage(2);
+        assertEquals(older, postService.feed(viewer, "following", tag, query).getRecords().get(0).getId());
+        query.setPage(3);
+        var afterEnd = postService.feed(viewer, "following", tag, query);
+        assertTrue(afterEnd.getRecords().isEmpty());
+        assertEquals(2, afterEnd.getTotal());
+        assertEquals(2, postService.feed(viewer, "following", tag, page(10)).getTotal());
+        assertEquals(0, postService.feed(viewer, "following", tag + "无匹配", page(10)).getTotal());
+        assertEquals(3, postService.userPosts(viewer, author, page(10)).getTotal());
     }
 
     @Test

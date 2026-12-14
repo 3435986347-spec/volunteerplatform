@@ -161,19 +161,10 @@ public class SocialReviewService {
         if (passedLevels.isEmpty()) {
             return PageResult.of(List.of(), 0, query.getPage(), query.getSize());
         }
-        var wrapper = Wrappers.<SocialPost>lambdaQuery()
-                // 企业帖与志愿者帖走同一条审核线（V4 爱心企业批·社区段）——漏掉 3 的话企业发的帖子没人审得了，
-                // 而「先发后审」意味着它们会一直停在待审核、对外永远不出现
-                .in(SocialPost::getAuthorType, SocialCodes.AUTHOR_VOLUNTEER, SocialCodes.AUTHOR_ENTERPRISE)
-                .eq(SocialPost::getReviewStatus, SocialCodes.REVIEW_PENDING)
-                .in(SocialPost::getReviewLevel, passedLevels)
-                .orderByDesc(SocialPost::getKeywordHit)
-                .orderByAsc(SocialPost::getCreateTime)
-                .orderByAsc(SocialPost::getId);
-        Long total = postMapper.selectCount(wrapper);
+        long total = postMapper.countPending(passedLevels);
         long offset = (long) (query.getPage() - 1) * query.getSize();
-        List<SocialPost> rows = postMapper.selectList(wrapper.last("LIMIT " + offset + ", " + query.getSize()));
-        return PageResult.of(adminService.toAdminPosts(rows, withRealName), total == null ? 0 : total, query.getPage(), query.getSize());
+        List<SocialPost> rows = offset >= total ? List.of() : postMapper.selectPending(passedLevels, offset, query.getSize());
+        return PageResult.of(adminService.toAdminPosts(rows, withRealName), total, query.getPage(), query.getSize());
     }
 
     public void approve(Long adminId, boolean superAdmin, Long postId) {

@@ -52,7 +52,7 @@ volunteerplatform/                      文档仓库（GitHub）：本文件、�
 
 ## 当前状态
 
-- **迁移**：全项目唯一序列在 common，当前到 **V107**，下一个从 V108 起；**权限点现行 99 个**（清单 `../volunteerplatform-knowlegebase/生成/权限点.md`，脚本生成）。
+- **迁移**：全项目唯一序列在 common，当前到 **V109**，下一个从 V110 起；**权限点现行 99 个**（清单 `../volunteerplatform-knowlegebase/生成/权限点.md`，脚本生成）。
 - **控制台**：无构建、纯 `React.createElement`；⚠️ **在本地打开 `index.html` 时 API 基址指向线上**，点一下就写线上库，联调用 `../tools/serve_admin_local.py`。见 `../volunteerplatform-knowlegebase/跨端/后台控制台.md`。
 - **小程序**：`app.js` 的 `globalData.useMockApi = false`、`apiBaseUrl` 指向**线上**服务器（开发版放行 HTTP）——开发者工具里点的也写线上库；本地联调改成 `http://localhost:8080/api`。（`utils/api-mode.js` 的 `DEFAULT_USE_MOCK_API` 只在 `app.js` 没给值时生效，现为 `false`；小程序 `README.md` 里「默认 mock」的说法已过期。）
 - **线上**：跑的是哪一版**以 `GET /api/actuator/info` 为准**（免登录：构建版本与时间、打包所用的后端提交与是否干净、迁移号），最近一次发版与线上冒烟结果记在 `../volunteerplatform-knowlegebase/回归验证.md` 末节。入口里不写「线上是哪一版」——写了就会过期。

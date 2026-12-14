@@ -5,6 +5,7 @@ import cn.dev33.satoken.context.SaHolder;
 import cn.dev33.satoken.interceptor.SaInterceptor;
 import cn.dev33.satoken.router.SaRouter;
 import cn.dev33.satoken.stp.StpUtil;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.hengde.auth.config.StpAdminUtil;
 import com.hengde.auth.config.StpEnterpriseUtil;
 import com.hengde.auth.dao.AdminUserMapper;
@@ -74,16 +75,20 @@ public class SaTokenConfigure implements WebMvcConfigurer {
             // 【禁用账号不再一刀切】协会 2026-08-11 第 5 条要求「只给禁用账号开个小口子、
             // 只能看奖惩和提申诉」，放行清单见 BannedAccountGate.EXEMPT_PATHS。
             // 游客 status=NORMAL 仍放行（可浏览/注册）。
-            SaRouter.match("/v/**")
+            Long volunteerId;
+            if (SaRouter.match("/v/**")
                     .notMatch("/v/auth/login/wechat", "/v/auth/login/dev", "/v/auth/login/sms",
                             "/v/auth/login/password", "/v/auth/password/reset", "/v/auth/sms/codes",
                             "/v/auth/wechat/group-membership", "/v/auth/agreement",
                             // 志愿者证扫码核验（V4 志愿者证批，Row 26）：扫码的人不一定是本平台用户；只收随机令牌、不收志愿者 id
                             "/v/user/volunteer-cards/verify")
-                    .check(r -> {
-                        StpUtil.checkLogin();
-                        checkVolunteerEnabled(SaHolder.getRequest().getRequestPath());
-                    });
+                    .isHit()) {
+                // getLoginIdAsLong 已执行 checkLogin 的全部校验。同一次拦截内复用，避免反复查 Redis。
+                volunteerId = StpUtil.getLoginIdAsLong();
+                checkVolunteerEnabled(SaHolder.getRequest().getRequestPath(), volunteerId);
+            } else {
+                volunteerId = null;
+            }
 
             // 处置闸门（Row 73「拒绝其使用本程序」）：挂在整个 /v/** 上，默认全挡，
             // 放行清单写在 DenyAllUseGate.EXEMPT_PATHS 里（登录、奖惩记录、申诉、处置查看、站内提示）。
@@ -93,27 +98,23 @@ public class SaTokenConfigure implements WebMvcConfigurer {
             SaRouter.match("/v/**")
                     .notMatch(DenyAllUseGate.EXEMPT_PATHS)
                     .check(r -> denyAllUseGate.check(
-                            SaHolder.getRequest().getRequestPath(), loggedInVolunteerIdOrNull()));
+                            SaHolder.getRequest().getRequestPath(),
+                            volunteerId != null ? volunteerId : loggedInVolunteerIdOrNull()));
 
             // 管理端：放行登录 + 忘记密码两步（发验证码/重置密码）；其余用独立的管理端登录态校验，
             // 与志愿者端 StpUtil 隔离，志愿者 token 无法通过此校验。登录态过后再查账号状态，
             // 禁用/注销账号即便 token 未过期也在此被拦下（兜底「停用但 token 仍在」的越权窗口）
             SaRouter.match("/a/**")
                     .notMatch("/a/auth/login", "/a/auth/sms/codes", "/a/auth/password/reset")
-                    .check(r -> {
-                        StpAdminUtil.checkLogin();
-                        checkAdminEnabled();
-                    });
+                    .check(r -> checkAdminEnabled());
 
             // 企业端（V4 爱心企业批，第三套登录态）：注册 / 登录 / 发验证码 / 找回密码公开；其余要企业登录态，
             // 再按账号当前状态放行（暂停 / 删除即踢出，待审核 / 驳回只能用认证与「我的企业」），判定在 EnterpriseAccountGate。
             // ⚠️ 志愿者 token 与管理端 token 在这里都过不了（各自的 StpLogic 查不到登录态）。
             SaRouter.match("/e/**")
                     .notMatch("/e/auth/login", "/e/auth/register", "/e/auth/sms/codes", "/e/auth/password/reset")
-                    .check(r -> {
-                        StpEnterpriseUtil.checkLogin();
-                        enterpriseAccountGate.check(SaHolder.getRequest().getRequestPath(), StpEnterpriseUtil.getLoginIdAsLong());
-                    });
+                    .check(r -> enterpriseAccountGate.check(
+                            SaHolder.getRequest().getRequestPath(), StpEnterpriseUtil.getLoginIdAsLong()));
 
         })).addPathPatterns("/**");
     }
@@ -141,11 +142,12 @@ public class SaTokenConfigure implements WebMvcConfigurer {
 
     /**
      * 校验当前管理端登录账号是否仍处于启用状态（status=0）。
-     * 禁用（status!=0）或注销（{@code @TableLogic} 致 selectById 返回 null）则登出并拦截，
+     * 禁用（status!=0）或注销（{@code @TableLogic} 致查询返回 null）则登出并拦截，
      * 避免「后台已停用但旧 token 未过期」的请求继续放行。
      */
     private void checkAdminEnabled() {
-        AdminUser admin = adminUserMapper.selectById(StpAdminUtil.getLoginIdAsLong());
+        AdminUser admin = adminUserMapper.selectOne(Wrappers.<AdminUser>lambdaQuery()
+                .select(AdminUser::getStatus).eq(AdminUser::getId, StpAdminUtil.getLoginIdAsLong()));
         if (admin == null || !Integer.valueOf(0).equals(admin.getStatus())) {
             StpAdminUtil.logout();
             throw new BusinessException(ResultCode.FORBIDDEN.getCode(), "账号已被禁用，请重新登录");
@@ -156,7 +158,7 @@ public class SaTokenConfigure implements WebMvcConfigurer {
      * 校验当前志愿者登录账号的状态，<b>三分而不是二分</b>。游客为 NORMAL，照常放行。
      *
      * <ul>
-     *   <li><b>行不存在</b>（或 {@code @TableLogic} 致 {@code selectById} 返回 null）
+     *   <li><b>行不存在</b>（或 {@code @TableLogic} 致查询返回 null）
      *       / <b>已注销</b>（{@link UserStatus#DELETED}）→ <b>登出 + 403</b>。
      *       兜住「后台已注销但旧 token 未过期」的越权窗口。</li>
      *   <li><b>已禁用</b>（{@link UserStatus#BANNED}）→ 仅放行
@@ -176,8 +178,10 @@ public class SaTokenConfigure implements WebMvcConfigurer {
      *
      * @param path 请求路径（不含 contextPath）
      */
-    private void checkVolunteerEnabled(String path) {
-        Volunteer volunteer = volunteerMapper.selectById(StpUtil.getLoginIdAsLong());
+    private void checkVolunteerEnabled(String path, long volunteerId) {
+        Volunteer volunteer = volunteerMapper.selectOne(Wrappers.<Volunteer>lambdaQuery()
+                .select(Volunteer::getId, Volunteer::getStatus, Volunteer::getDeactivateEffectiveTime)
+                .eq(Volunteer::getId, volunteerId));
         // 已过注销冷静期：当场落定并按已注销处理（到没到期按时间现算，不等定时任务改状态位）
         Integer status = volunteer == null ? null
                 : deactivationService.finalizeIfDue(volunteer) ? UserStatus.DELETED : volunteer.getStatus();

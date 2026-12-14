@@ -1,6 +1,7 @@
 package com.hengde.social.dao;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.hengde.social.constant.SocialCodes;
 import com.hengde.social.entity.SocialPost;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -31,7 +32,8 @@ public interface SocialPostMapper extends BaseMapper<SocialPost> {
             + " OR (p.author_type = 1 AND p.author_id = #{viewer})"
             + " OR (p.author_type = 1 AND p.admin_hidden = 0 AND p.review_status != 2"
             + "     AND NOT (p.keyword_hit = 1 AND p.review_status = 0)"
-            + "     AND NOT EXISTS (SELECT 1 FROM social_block b WHERE b.owner_id = p.author_id AND b.target_id = #{viewer})"
+            // 两边的编号均为 NOT NULL。按读者取屏蔽集合，避免每条帖子重复执行相关子查询。
+            + "     AND p.author_id NOT IN (SELECT b.owner_id FROM social_block b WHERE b.target_id = #{viewer})"
             + "     AND (p.visibility = 0"
             + "          OR (p.visibility = 2 AND EXISTS (SELECT 1 FROM social_follow f"
             + "                 WHERE f.follower_id = p.author_id AND f.followee_id = #{viewer}))"
@@ -47,9 +49,14 @@ public interface SocialPostMapper extends BaseMapper<SocialPost> {
             + "<if test='ids != null'> AND p.id IN <foreach collection='ids' item='i' open='(' separator=',' close=')'>#{i}</foreach></if>";
 
     /** 帖子流 / 搜索 / TA的主页：按发布时间倒序，手写分页（领域模块测试上下文没有分页拦截器）。 */
-    @Select("<script>SELECT p.* FROM social_post p WHERE " + VISIBLE + FILTERS
+    @Select("<script>SELECT p.* FROM social_post p"
+            // 关注关系可能先按作者展开再排序。只排序编号和时间，避免整表长正文进排序区。
+            + "<choose><when test='tab == \"following\"'> JOIN (SELECT p.id FROM social_post p WHERE "
+            + VISIBLE + FILTERS + " ORDER BY p.create_time DESC, p.id DESC LIMIT #{offset}, #{limit}) page_ids"
+            + " ON page_ids.id = p.id ORDER BY p.create_time DESC, p.id DESC</when>"
+            + "<otherwise> WHERE " + VISIBLE + FILTERS
             + " ORDER BY <if test='tab == \"latest\" or tab == \"official\"'>p.pinned DESC, p.pin_time DESC, </if>"
-            + "p.create_time DESC, p.id DESC LIMIT #{offset}, #{limit}</script>")
+            + "p.create_time DESC, p.id DESC LIMIT #{offset}, #{limit}</otherwise></choose></script>")
     List<SocialPost> selectVisible(@Param("viewer") Long viewer, @Param("tab") String tab, @Param("authorId") Long authorId,
                                    @Param("keyword") String keyword, @Param("ids") Collection<Long> ids,
                                    @Param("offset") long offset, @Param("limit") long limit);
@@ -57,6 +64,25 @@ public interface SocialPostMapper extends BaseMapper<SocialPost> {
     @Select("<script>SELECT COUNT(*) FROM social_post p WHERE " + VISIBLE + FILTERS + "</script>")
     long countVisible(@Param("viewer") Long viewer, @Param("tab") String tab, @Param("authorId") Long authorId,
                       @Param("keyword") String keyword, @Param("ids") Collection<Long> ids);
+
+    /** 热榜先只取可见编号，避免把整榜的正文与媒体都传回应用。 */
+    @Select("<script>SELECT p.id FROM social_post p WHERE " + VISIBLE
+            + " AND p.id IN <foreach collection='ids' item='i' open='(' separator=',' close=')'>#{i}</foreach></script>")
+    List<Long> visibleHotIds(@Param("viewer") Long viewer, @Param("ids") Collection<Long> ids);
+
+    // 待审只看当前级次的志愿者帖与企业帖。列表和计数使用同一组条件，避免按作者回表扫描长正文。
+    String PENDING = " FROM social_post FORCE INDEX (idx_post_pending) WHERE is_deleted = 0"
+            + " AND review_status = " + SocialCodes.REVIEW_PENDING
+            + " AND author_type IN (" + SocialCodes.AUTHOR_VOLUNTEER + "," + SocialCodes.AUTHOR_ENTERPRISE + ")"
+            + " AND review_level IN <foreach collection='levels' item='l' open='(' separator=',' close=')'>#{l}</foreach>";
+
+    @Select("<script>SELECT COUNT(*)" + PENDING + "</script>")
+    long countPending(@Param("levels") Collection<Integer> levels);
+
+    @Select("<script>SELECT *" + PENDING
+            + " ORDER BY keyword_hit DESC, create_time, id LIMIT #{offset}, #{limit}</script>")
+    List<SocialPost> selectPending(@Param("levels") Collection<Integer> levels,
+                                   @Param("offset") long offset, @Param("limit") int limit);
 
     /** 这个人看得到这条帖子吗（详情、评论、点赞、分享都先过它）。 */
     @Select("SELECT p.* FROM social_post p WHERE p.id = #{id} AND " + VISIBLE)

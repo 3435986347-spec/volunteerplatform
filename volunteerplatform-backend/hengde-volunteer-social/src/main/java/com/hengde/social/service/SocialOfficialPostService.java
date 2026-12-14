@@ -105,6 +105,9 @@ public class SocialOfficialPostService {
                 .orderByDesc(SocialPost::getCreateTime).orderByDesc(SocialPost::getId);
         Long total = postMapper.selectCount(wrapper);
         long offset = (long) (query.getPage() - 1) * query.getSize();
+        if (total == null || offset >= total) {
+            return PageResult.of(List.of(), total == null ? 0 : total, query.getPage(), query.getSize());
+        }
         List<SocialPost> rows = postMapper.selectList(wrapper.last("LIMIT " + offset + ", " + query.getSize()));
         Map<Long, String> names = adminQueryService.listNamesByIds(rows.stream().map(SocialPost::getAuthorId).toList());
         List<SocialVOs.OfficialPost> out = rows.stream().map(p -> {

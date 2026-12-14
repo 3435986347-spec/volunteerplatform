@@ -298,7 +298,9 @@ public class SocialPostService implements ActivityReviewCommunity {
         }
         long offset = (long) (query.getPage() - 1) * query.getSize();
         List<SocialPost> rows = postMapper.selectVisible(viewer, t, null, kw, null, offset, query.getSize());
-        long total = postMapper.countVisible(viewer, t, null, kw, null);
+        // 首屏不足一页已经拿到了全部匹配项，尤其避免无结果搜索重复扫描正文。
+        long total = offset == 0 && rows.size() < query.getSize() ? rows.size()
+                : postMapper.countVisible(viewer, t, null, kw, null);
         return PageResult.of(toVOs(viewer, rows), total, query.getPage(), query.getSize());
     }
 
@@ -308,7 +310,8 @@ public class SocialPostService implements ActivityReviewCommunity {
         cardService.requireCard(userId);
         long offset = (long) (query.getPage() - 1) * query.getSize();
         List<SocialPost> rows = postMapper.selectVisible(viewer, null, userId, null, null, offset, query.getSize());
-        long total = postMapper.countVisible(viewer, null, userId, null, null);
+        long total = offset == 0 && rows.size() < query.getSize() ? rows.size()
+                : postMapper.countVisible(viewer, null, userId, null, null);
         return PageResult.of(toVOs(viewer, rows), total, query.getPage(), query.getSize());
     }
 
@@ -403,13 +406,29 @@ public class SocialPostService implements ActivityReviewCommunity {
     }
 
     private PageResult<SocialVOs.Post> hotPage(Long viewer, List<Long> ranked, PageQuery query) {
-        List<SocialPost> visible = postMapper.selectVisible(viewer, null, null, null, ranked, 0, ranked.size());
+        // 先按可见性过滤，再按 Redis 顺序分页。短榜直接一次读完。
+        List<Long> pageIds = ranked;
+        int total = ranked.size();
+        boolean shortList = total <= query.getSize();
+        if (!shortList) {
+            Set<Long> visibleIds = new HashSet<>(postMapper.visibleHotIds(viewer, ranked));
+            total = visibleIds.size();
+            pageIds = ranked.stream().filter(visibleIds::contains)
+                    .skip((long) (query.getPage() - 1) * query.getSize()).limit(query.getSize()).toList();
+            if (pageIds.isEmpty()) {
+                return PageResult.of(List.of(), total, query.getPage(), query.getSize());
+            }
+        }
+        // 取正文时复查权限，防止两次查询之间被隐藏。
+        List<SocialPost> visible = postMapper.selectVisible(viewer, null, null, null, pageIds, 0, query.getSize());
+        if (shortList) {
+            total = visible.size();
+            if (query.getPage() > 1) return PageResult.of(List.of(), total, query.getPage(), query.getSize());
+        }
         Map<Long, SocialPost> byId = new HashMap<>();
         visible.forEach(p -> byId.put(p.getId(), p));
-        List<SocialPost> ordered = ranked.stream().map(byId::get).filter(Objects::nonNull).toList();
-        int from = Math.min((query.getPage() - 1) * query.getSize(), ordered.size());
-        int to = Math.min(from + query.getSize(), ordered.size());
-        return PageResult.of(toVOs(viewer, ordered.subList(from, to)), ordered.size(), query.getPage(), query.getSize());
+        List<SocialPost> ordered = pageIds.stream().map(byId::get).filter(Objects::nonNull).toList();
+        return PageResult.of(toVOs(viewer, ordered), total, query.getPage(), query.getSize());
     }
 
     private SocialPost fromDto(SocialDTOs.PostSave dto) {

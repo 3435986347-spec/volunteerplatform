@@ -124,11 +124,12 @@ public class DashboardService {
         platform.setSquadCount(head.getSquadCount());
         vo.setPlatform(platform);
 
+        var posts = socialStatsService.postCounts();
         PlatformSummaryVO.Community community = new PlatformSummaryVO.Community();
-        community.setPosts(socialStatsService.countPosts());
-        community.setPosters(socialStatsService.countPosters());
-        community.setViolatingPosts(socialStatsService.countViolatingPosts());
-        community.setViolatingAuthors(socialStatsService.countViolatingAuthors());
+        community.setPosts(posts.posts());
+        community.setPosters(posts.posters());
+        community.setViolatingPosts(posts.violatingPosts());
+        community.setViolatingAuthors(posts.violatingAuthors());
         vo.setCommunity(community);
 
         PlatformSummaryVO.Enterprise enterprise = new PlatformSummaryVO.Enterprise();
@@ -157,13 +158,14 @@ public class DashboardService {
         // 视频数、查看与下载人次：系统里没有这些概念，给 null 不给 0
         vo.setAlbum(album);
 
+        var reports = socialStatsService.reportCounts();
         PlatformSummaryVO.Report report = new PlatformSummaryVO.Report();
-        report.setReports(socialStatsService.countReports());
-        report.setValid(socialStatsService.countReportsValid());
-        report.setInvalid(socialStatsService.countReportsInvalid());
-        report.setReporters(socialStatsService.countReporters());
+        report.setReports(reports.reports());
+        report.setValid(reports.valid());
+        report.setInvalid(reports.invalid());
+        report.setReporters(reports.reporters());
         report.setBannedAccounts(volunteerQueryService.countDisabled());
-        report.setPunishments(honorStatsService.countApprovedPunishments() + socialStatsService.countBans());
+        report.setPunishments(honorStatsService.countApprovedPunishments() + reports.bans());
         vo.setReport(report);
 
         vo.setDonation(donateStatsService.summary());

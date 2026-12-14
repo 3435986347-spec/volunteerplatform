@@ -1,5 +1,7 @@
 package com.hengde.social.service;
 
+import com.hengde.social.constant.SocialCodes;
+import com.hengde.social.constant.SocialGovCodes;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -26,58 +28,30 @@ public class SocialStatsService {
         this.jdbc = jdbc;
     }
 
-    /** 帖子总数（没删的，含官方帖与企业帖）。 */
-    public long countPosts() {
-        return one("SELECT COUNT(*) FROM social_post WHERE is_deleted = 0");
+    public record PostCounts(long posts, long posters, long violatingPosts, long violatingAuthors) {}
+    public record ReportCounts(long reports, long valid, long invalid, long reporters, long bans) {}
+
+    /** 一次扫描统计四项。官方和企业帖计入帖子数，人数只计志愿者。 */
+    public PostCounts postCounts() {
+        return jdbc.queryForObject("""
+                SELECT COUNT(*), COUNT(DISTINCT volunteer_id),
+                       COUNT(IF(violation, 1, NULL)), COUNT(DISTINCT IF(violation, volunteer_id, NULL))
+                FROM (SELECT IF(author_type = ?, author_id, NULL) AS volunteer_id,
+                             (review_status = ? OR admin_hidden = 1) AS violation
+                      FROM social_post WHERE is_deleted = 0) posts
+                """, (rs, row) -> new PostCounts(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4)),
+                SocialCodes.AUTHOR_VOLUNTEER, SocialGovCodes.REVIEW_REJECTED);
     }
 
-    /** 发帖人数（志愿者作者去重；官方帖与企业帖不是「人」）。 */
-    public long countPosters() {
-        return one("SELECT COUNT(DISTINCT author_id) FROM social_post WHERE is_deleted = 0 AND author_type = 1");
-    }
-
-    /** 违规帖子数。 */
-    public long countViolatingPosts() {
-        return one("SELECT COUNT(*) FROM social_post WHERE is_deleted = 0 AND (review_status = 2 OR admin_hidden = 1)");
-    }
-
-    /** 违规人次（发过违规帖的志愿者去重）。 */
-    public long countViolatingAuthors() {
-        return one("SELECT COUNT(DISTINCT author_id) FROM social_post WHERE is_deleted = 0 AND author_type = 1 "
-                + "AND (review_status = 2 OR admin_hidden = 1)");
-    }
-
-    /** 举报数量（帖子 / 评论举报 + 私聊工单里的用户投诉；关键词自动开的工单不算「有人举报」）。 */
-    public long countReports() {
-        return one("SELECT COUNT(*) FROM social_report")
-                + one("SELECT COUNT(*) FROM social_chat_report WHERE source = 1");
-    }
-
-    /** 核实违规（举报成立）。 */
-    public long countReportsValid() {
-        return one("SELECT COUNT(*) FROM social_report WHERE status = 1")
-                + one("SELECT COUNT(*) FROM social_chat_report WHERE source = 1 AND status = 1");
-    }
-
-    /** 核实无违规（举报不成立）。 */
-    public long countReportsInvalid() {
-        return one("SELECT COUNT(*) FROM social_report WHERE status = 2")
-                + one("SELECT COUNT(*) FROM social_chat_report WHERE source = 1 AND status = 2");
-    }
-
-    /** 举报人数（去重；同一个人举报十次算一个人）。 */
-    public long countReporters() {
-        return one("SELECT COUNT(*) FROM (SELECT reporter_id FROM social_report "
-                + "UNION SELECT reporter_id FROM social_chat_report WHERE source = 1 AND reporter_id IS NOT NULL) t");
-    }
-
-    /** 社区禁言单数（Row 79「处罚数」里社区这一侧的部分；奖惩域的处罚另计）。 */
-    public long countBans() {
-        return one("SELECT COUNT(*) FROM social_ban");
-    }
-
-    private long one(String sql) {
-        Long n = jdbc.queryForObject(sql, Long.class);
-        return n == null ? 0L : n;
+    /** 只计用户主动投诉的私聊工单。按条数统计成立与不成立，举报人跨来源去重。 */
+    public ReportCounts reportCounts() {
+        return jdbc.queryForObject("""
+                SELECT COUNT(*), COUNT(IF(status = ?, 1, NULL)), COUNT(IF(status = ?, 1, NULL)),
+                       COUNT(DISTINCT reporter_id), (SELECT COUNT(*) FROM social_ban)
+                FROM (SELECT reporter_id, status FROM social_report
+                      UNION ALL SELECT reporter_id, status FROM social_chat_report WHERE source = 1) reports
+                """, (rs, row) -> new ReportCounts(rs.getLong(1), rs.getLong(2), rs.getLong(3),
+                        rs.getLong(4), rs.getLong(5)),
+                SocialGovCodes.REPORT_UPHELD, SocialGovCodes.REPORT_DISMISSED);
     }
 }
