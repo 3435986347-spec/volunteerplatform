@@ -2,7 +2,7 @@
 
 # activity 模块的接口
 
-106 个端点。模块说明见 [`volunteerplatform-knowlegebase/模块/activity.md`](../../模块/activity.md)。
+107 个端点。模块说明见 [`volunteerplatform-knowlegebase/模块/activity.md`](../../模块/activity.md)。
 
 ## 志愿者端 `/v`
 
@@ -20,7 +20,7 @@
 | GET | `/v/activity/activities/{id}/messages` |  | 活动留言列表 | `ActivityMessageController` |
 | POST | `/v/activity/activities/{id}/messages` |  | 发表活动留言 | `ActivityMessageController` |
 | POST | `/v/activity/activities/{id}/proxy-enrollments` |  | 代报名：同小组成员之间互相帮报名 | `EnrollmentController` |
-| POST | `/v/activity/activities/{id}/review` |  | 评价活动与负责人（活动评分/负责人评分/评论） | `AttendanceController` |
+| POST | `/v/activity/activities/{id}/review` |  | 评价活动与负责人（活动评分/负责人评分/评论/媒体，可同步社区） | `AttendanceController` |
 | GET | `/v/activity/albums` |  | 相册列表（?keyword= 搜标题；带张数、封面、我能不能传） | `AlbumController` |
 | GET | `/v/activity/albums/{id}` |  | 相册详情 | `AlbumController` |
 | GET | `/v/activity/albums/{id}/batches` |  | 上传记录（谁传的、传了多少张） | `AlbumController` |
@@ -35,6 +35,7 @@
 | GET | `/v/activity/managed-activities/{id}/check-out-qr` |  | 活动签退二维码（PNG data URL，负责人展示供志愿者扫码签退） | `ManagedActivityController` |
 | POST | `/v/activity/managed-activities/{id}/check-outs` |  | 统一签退（指定场次的全部或指定志愿者） | `ManagedActivityController` |
 | POST | `/v/activity/managed-activities/{id}/finish` |  | 点击活动结束 | `ManagedActivityController` |
+| POST | `/v/activity/managed-activities/{id}/review` |  | 负责人直接评价活动，可同步社区 | `ManagedActivityController` |
 | POST | `/v/activity/managed-activities/{id}/start` |  | 点击活动开始 | `ManagedActivityController` |
 | POST | `/v/activity/managed-activities/{id}/summary` |  | 上传活动总结（文字+图片） | `ManagedActivityController` |
 | GET | `/v/activity/managed-activities/{id}/violations` |  | 违规记录明细（名字/记录人/记录明细/记录时间） | `ManagedActivityController` |

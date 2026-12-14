@@ -9,6 +9,8 @@
 
 ## 现行要点
 
+- 分队成员调整和删除须在同一分队行上复核，分队人数上限 0 表示不限。后台子账号软删除时释放原登录名，重复创建返回业务错误。
+
 - 权限点现行 **99** 个；改 seed 必须同步 `OrganizationRbacTest.permissionsSeeded` 的总数断言。`user:edit` / `org:perm-assign` 写死仅超管、不入权限表。
 - 志愿者端权限只给「活跃且 `manager_flag=1`」的人（`isActiveManager`），可授的点由 `permission.volunteer_grantable` 圈定。
 - 一人一组靠生成列唯一键 `uk_active_volunteer`；小组 create / join 按人上锁。
@@ -19,6 +21,8 @@
 - 考试：多选全对才得分；交卷 / 阅卷 / 撤销持同一把按人的锁；资格按时间现算；到期收尾按主键、不按 `volunteer_id` 范围 UPDATE（会死锁）。
 
 ## 按批次的记录
+
+**2026-12-14 · 缺陷修复**　B13、B15、A15。为资料保存提供分队当前读，避免关联已删除或满员队伍。子账号删除时改用唯一占位名，避免新账号撞登录名唯一键。
 
 **已完成**。子账号/RBAC（`com.hengde.organization` 包）：`permission` 种子（V2 23 个 + V4 `activity:enroll-view` + V10 活动 6 个 + V12 `org:manager-flag` + V16 活动 2 个 `activity:backfill`/`backfill-audit` + V19 `activity:publish-audit` + V24 活动 2 个 `activity:points-view`/`points-adjust` + V25 荣誉 2 个 `honor:ranking-view`/`honor:ranking-snapshot` + V28 荣誉 5 个 `honor:medal`/`medal-audit`/`medal-grant`/`medal-grant-audit`/`role-model` + V31 证书 3 个 `honor:certificate`/`certificate-delete`/`certificate-template` + V32 奖惩 4 个 `activity:violation-review`/`honor:reward-punish`/`reward-punish-appeal`/`honor:sanction` + V36 `honor:sanction-all`（Row 73「监察部拥有全部限制能力」——监察部已撤销，V85 起三档按部门拆——开出「拒绝其使用本程序」需额外持有它，不再随开单权自动获得；判定在 `AdminRewardPunishController.assertScopeAllowed`），V36 时共 51（**现行 99**）；**改 seed 必同步 `OrganizationRbacTest.permissionsSeeded` 的总数断言**，那条断言就是防漏改的哨兵；新点默认 `volunteer_grantable=0`，志愿者白名单仍为 V18 圈定的 16 点；
 

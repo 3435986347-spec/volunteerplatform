@@ -9,6 +9,10 @@
 
 ## 现行要点
 
+- 活动编辑、删除、取消和负责人调整在活动行上串行，报名和签到等参与操作先共享读活动。已有考勤或待审补录时不能重建场次。移除负责人须重新核对场次余量，重新指派复用原关系。已结算考勤不能在现场覆盖，历史活动补录只记时长，改分申请与审核都拒绝。
+- `ActivityAttendanceMapper.countConfirmedActivities` 按已确认、未删除的考勤去重活动。我的活动同时列出待审与通过的场次，紧急电话按身份提供，确认到家资格由服务端计算。推荐列表提供浏览次数，登录者成功读取志愿者活动详情后原子加一。报名、名单等辅助读取传 `countView=false`，不计入浏览次数。公示使用实时 `visible`。
+- 志愿者按签到场次写活动分、负责人分及留言，负责人可按本人指派关系直接评活动。可附社区图片或视频，勾选同步后由 `ActivityReviewCommunity` 在同一事务处理。后台服务记录与负责人列表分别展示两类评价。
+
 - 活动是场次制：名额在 `slots[].needCount`。小程序提交的活动落待审（status 4 / 5）；所有按 id 的常规写动作对审核域活动一律拒绝（`ActivityStatus.isUnderReview`）。
 - 报名与取消都按场次（XH55）：防重到场次，上下限按「已报 + 这次」算；取消带 `slotIds`（空＝全部），签到过的场次不能取消，取消后不能低于下限（要么一起取消）。
 - 名额（XH56）：`need_count` 是这一场的上限，0＝不限。自助报名和代报名在人维度的锁之后再排 `lock:enroll:activity:` 活动维度的锁，都在事务外取，数名额（`ActivityEnrollmentMapper.takenBySlot`）用普通读即可；选的场次都不限人数时不排这把锁。已占＝待审核 + 已通过，现场负责人不占（本人报名和代报名里的负责人也不算新占），列表的 has_quota 同一口径；活动详情和列表的报名人数也是各场已占名额加总，一人报两场算两次。代报名先逐人校验再数名额。后台补录越过名额。
@@ -24,6 +28,8 @@
 - 次数、时长、积分三个榜的口径收在 `ActivityRankingQueryService`。微心愿榜不在这里，见 donate 的 `DonateRankingQueryService`。honor 只排序和存快照。
 
 ## 按批次的记录
+
+**2026-12-14 · 缺陷修复**　B02–B12、M01/M04/M05/M12/M14/M15/M20/M24、A03/A13/A14/A17/A18/A21。旧流程把报名当作参加次数，编辑还可能删除考勤依赖的场次。修复资格、锁顺序及活动生命周期，区分按场次参加与按活动负责。`AttendanceChangeServiceTest` 现在创建真实活动、场次，另用 `ActivityAttendanceServiceTest`、`ActivityBackfillServiceTest`、`EnrollmentServiceTest`、`VolunteerActivityQueryTest` 覆盖关键边界。
 
 **已完成**：活动发布/修改/删除/复制（`ActivityService`，创建即发布、`serial_no`=自增 id）、志愿者端列表/详情（仅已发布可见；列表 `RecommendActivityVO` 带 `displayStatus` 实时展示状态——`ActivityDisplayStatus.derive` 按 enroll_open_volunteer/enroll_deadline/run_status/起止时间派生 0未开放/1报名中/2报名截止/3活动中/4已结束，小程序卡片徽标据此显示，不再用恒为「已发布=报名中」的持久化 status；`selectRecommendPage` 已补 select enroll_open_volunteer/run_status；志愿者端详情 `detailForVolunteer` 额外回 `needCount`[任一段不限(0)则整场不限=0、否则各段之和，与列表 has_quota 口径一致] + `enrolledCount`[各场已占名额加总，一人报两场算两次（XH56），由 `ActivityEnrollmentMapper.takenBySlot` 求和] + `registrants`[活跃报名预览，去重志愿者、按报名时间正序，露完整姓名+报名时间（2026-06-27 用户改：原仅姓氏），经 `VolunteerQueryService.listNamesByIds`]供详情页「已报名 X/Y」+「报名详情」展示，名额本只在 slot 内、之前前端读顶层 quota 恒为 0 显示「X/0」且报名详情是写死假人）、报名/取消/我的报名/**代报名**（`EnrollmentService`：Redisson「志愿者维度」锁[委托 common `DistributedLockSupport.runLocked`，key 前缀 `lock:enroll:volunteer:`] + 事务内提交、防重 + 全平台同时段冲突 + 资格校验[年龄/年级/性别/已参加场次]；V7 起 `proxyEnroll` 同小组成员互相代报：依赖 `organization.GroupQueryService` 校验同组，每 target 仍跑完整资格校验，`runLockedMany`[同助手，按 id 升序去重多锁] + 单事务原子，落 `proxy_by_volunteer_id`，批量上限 20）、管理端报名管理（`EnrollmentAdminService`：列表/审核通过·拒绝[CAS 条件更新保原子]/手动新增[管理员越权,跳资格/截止但拦禁用账号]/Excel 导出/逻辑删除；列表 VO 含 `proxyByName` 追溯代报名来源）。V8 起 activity 表补 `contact_name/contact_phone/publisher_dept_name` 与 `enroll_open_manager/leader/volunteer` 三个时间——志愿者端 enroll/proxy 在 deadline 校验前加 `enroll_open_volunteer` 拦截；管理端 manualEnroll 越权不受限。**报名/取消截止默认对齐（2026-06-27）**：产品口径＝留空＝即刻开放、报名/取消持续到活动结束——`applyDefaults` 的 `enroll_deadline`/`cancel_deadline` 留空默认改为 `end_time`（原 enroll 为 start-24h），`validateDto` 上界由 start 放宽到 end，`EnrollmentService` 的 enroll/proxyEnroll/cancel 对 null 截止按 end_time 兜底（旧/脏数据护栏，因活动结束只改 run_status、status 仍=已发布）；小程序发布页与后台控制台发布/周期发布均改为留空送 null 交后端默认（修复「发布即零宽报名窗口、进行中报名已截止」）；**小程序发布页已支持多场次**（`form.slots` 场次卡片增删[项目名称/开始/结束/需求人数逐场必填校验]，`buildActivityPublishPayload` 直传 `slots[]`、活动整体起止由各场次最早~最晚派生，与后台 `SlotsEditor` 同口径；详情页时间段经 `slotTimeText` 带日期渲染[同日 `MM-dd HH:mm-HH:mm`、跨日两端全带日期]，修复「07:00-07:00」）；详情页报名按钮按真实 open/deadline 时间判定可点（不再用 displayStatus 把「活动中」自动禁用）。
 

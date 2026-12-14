@@ -9,6 +9,8 @@
 
 ## 现行要点
 
+- 后台修改资料变更分队时经 `SquadQueryService` 锁定并校验目标分队容量。普通状态变更按原状态条件更新，不能覆盖刚完成的注销。
+
 - 后台按 id 的操作一律经 `requireRegisteredVolunteer`（游客行读写不了）；改实名资料只有超管（手写校验，不挂注解）。
 - 全量 PUT 用 `LambdaUpdateWrapper` 显式 `.set()` 才能清空字段，并显式写 `update_time`。
 - 换绑手机号：新号与原号都要验证码（没绑过号的第一次只验新号）。
@@ -17,6 +19,8 @@
 - 志愿者证令牌是 24 字节随机数（不是 id），核验免登录、只给脱敏字段。小程序码用领域一的 appid / secret，生成不了回退普通二维码。
 
 ## 按批次的记录
+
+**2026-12-14 · 缺陷修复**　B13/B14、A01/A02。后台全量更新资料仍须带齐学校和紧急联系人，资料端检查分队有效性，账号状态写入增加并发复核。分队满员测试与个人资料测试共用容器，测试手机号按不同号段生成，避免执行顺序变化时撞唯一键。
 
 **已完成（后台前端补建）**：志愿者管理（`com.hengde.user`）。`AdminVolunteerController` `/a/user/volunteers`：列表(多条件筛选+分页)/详情/修改/停用·恢复/删除/导出/重置密码。鉴权挂 V2 已 seed 的 `user:*` 点（`user:list` 列表+详情/`user:export`/`user:status`/`user:delete`/`user:pwd-reset`，超管 `*` 通配）；**修改实名敏感资料 `user:edit` 写死仅超管**（不入权限点表、不挂注解，`AdminVolunteerService.requireSuperAdmin` 手写 `is_super_admin` 校验，与 organization 同口径）。`AdminVolunteerService`（按计划直接经 auth `VolunteerMapper`+common `CryptoUtil` 读写志愿者表，**managerFlag/权限不碰**——仍归 organization）：列表/导出**仅已实名**(`register_time` 非空)、注销态(2)照常展示并打标；**by-id 操作统一经 `requireRegisteredVolunteer` 拦游客行**（知道游客 id 也读/改/停/删不了）；keyword 纯数字按 phoneHash 精确否则姓名/学校模糊；性别/政治面貌/年级按 code 筛选与修改、非法 code 抛业务异常；`VolunteerQueryDTO` 加 `managerFlag` 筛选（=1 只出管理团队志愿者，供后台活动负责人选人「从管理团队」页签 `GET /a/user/volunteers?managerFlag=1`）；全量 PUT 用 `LambdaUpdateWrapper` 显式 `.set()` 支持清空（school/squadId/性别/政治面貌/年级/紧急联系人传 null=清空；主手机号/紧急联系电话留空=清空密文+hash、改号重算 phoneHash+查重；**wrapper 更新显式写 `update_time`** 绕过 MetaObjectHandler）；重置密码=**清空** `volunteer.password`（V20 起有密码列；管理员不设/不知明文，志愿者之后用手机号验证码登录再自设新密码，亦可自助「忘记密码」；幂等，后台「更多」菜单按 `user:pwd-reset` 显隐）。跨域展示字段经各域只读 service 批量聚合（**不直接捅外域表**）：服务时长/积分/参与活动数取 activity `ServiceRecordService.batchStatsByVolunteerIds`、所在小组名取 organization `GroupQueryService.listActiveGroupNamesByVolunteerIds`、归属分队名取 organization `SquadQueryService.listNamesByIds`。VO 同时给 label+code（前端筛选/编辑回填）。测试 `AdminVolunteerServiceTest` 11/11（Testcontainers MySQL+Redis）。**志愿者端「我的资料」（`/v/user/profile`，`MyProfileController`+`MyProfileService`+`MyProfileVO`/`MyProfileUpdateDTO`，仅需登录走 `StpUtil` 取本人 id）**：`GET` 回本人完整资料（含 `no` 编号=volunteer.id 字符串[小程序「我的」页顶部编号展示]、解密手机号、身份证回完整号（本人查看自己，另留脱敏尾号）、政治面貌/年级 code+label、+ 跨域聚合时长/积分/活动数/小组名/分队名，与管理端详情同源 service；**游客也可取**不要求已实名，实名字段空 `registered=false`）；`PATCH` 部分更新（仅传非空字段才改，避免误清空）可改 **头像/i志愿者码/昵称[全局唯一去重，V21]/学校/年级/政治面貌/地址/紧急联系方式**；**手机号走 `PUT /v/user/phone`**（`changePhone`：新号 scene=change-phone 短信验证 + 查重不撞它号 + 同步改 phone 密文/phoneHash；`SmsScene.CHANGE_PHONE` 已加入 auth 发码白名单）；**姓名/身份证「不可修改」**（实名字段仅后台超管 `PUT /a/user/volunteers/{id}` 可改，保实名认证完整性）；紧急联系方式非空须为合法手机号且与本人号不同；service 直接收 volunteerId 不碰 Sa-Token 便于单测；`MyProfileUpdateDTO`/`ChangePhoneDTO` 加 `@JsonIgnoreProperties(ignoreUnknown=true)`（自建 ObjectMapper 默认 FAIL_ON_UNKNOWN 开）；`MyProfileVO.iVolunteerCodeUrl` 加 `@JsonProperty` 锁 JSON 名消歧义。**头像/i志愿者码上传**走 `POST /v/files/profile-image`（`VolunteerFileUploadController`，`dir=avatar|ivcode` 限图片、仅需登录无 activity:publish；小程序 `uploadProfileImage`/`uploadVolunteerCode` 选图→真实上传换 URL 再存，不再存 tempFilePath；i志愿者码 URL 经 `PATCH /v/user/profile` 的 `iVolunteerCodeUrl` 落库）。小程序 `mine/profile.js`：年级 code 用 `18-index`（页面 GRADES 倒序）、手机号只读+羽毛笔图标走改绑 sheet、i志愿者码/头像为「标签下方+号上传框」、昵称只读；基本信息页可改/必填项标题前置珊瑚粉 `*`。测试 `MyProfileServiceTest`（实名/游客读取、更新、非法年级、紧急号=本人号、改绑成功/错码/占用）。
 

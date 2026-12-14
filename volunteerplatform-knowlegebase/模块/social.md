@@ -9,6 +9,9 @@
 
 ## 现行要点
 
+- 后台删私信需同步修正会话摘要及双方未读数，清空以语句执行时的最新消息为界。降低审核级数时企业帖也参与，改帖后只看当前轮的已审人员。
+- `SocialPostService` 实现 `ActivityReviewCommunity`。活动评价媒体复用社区上传目录校验，图片最多 9 张或视频 1 个。同步内容只含活动标题、留言和媒体，经过社区发帖闸门与审核。再次同步更新关联帖，保留可见性与互动开关。
+
 - 可见性只写在 `SocialPostMapper.VISIBLE` 一段 SQL 里，帖子流、详情、主页都拼它。
 - 四层门：看要已验手机号，写要已实名，写入挂处置闸门（当前读 + 父行锁）。
 - 同一个人的点赞 / 关注 / 拉黑按人上锁（`lock:social:volunteer:`）。
@@ -17,6 +20,8 @@
 - 私信：发消息事务第一句锁会话；关键词命中不藏消息、另开工单；WebSocket 只用来收，推送在提交之后。
 
 ## 按批次的记录
+
+**2026-12-14 · 缺陷修复**　B19–B22、M14/M15。修复删除与清空后的残留和丢未读，以及企业帖、重新送审的审核级次。用 `SocialChatTest`、`SocialGovernanceTest`、`SocialCoreTest` 检查会话和同步发帖。
 
 **V4 社区核心批已完成（V71，2026-09-17）**：Row 23 的帖子 / 帖子流 / 点赞评论分享 / 关注 / 主页与设置 / 官方帖。依赖 common / auth / honor（主页勋章，`MedalGrantService.myMedals` 取已获得的）；经 honor → activity 传递引入 redisson starter，测试需 Redis。六张表：`social_post`（作者类型 1 志愿者 / 2 官方、官方帖快照部门与「报名或分队名称」、正文 ≤2000、图片 ≤9 或视频 1 个存 JSON、可见性 0 不限制 / 1 隐藏 / 2 作者关注的人可看 / 3 关注作者的人可看、评论点赞开关、`review_status` 先发后审留给治理批、查看 / 点赞 / 评论 / 分享四个累计数）/ `social_post_like` / `social_comment`（回复记 parent 与被回复人、官方评论快照部门）/ `social_follow` / `social_user_setting`（禁止关注 / 评论 / 点赞 + 备注）/ `social_block`（不让TA看）。点赞 / 关注 / 拉黑是**物理行**（留软删行只会让唯一键挡住再点一次）。**可见性只写在 `SocialPostMapper.VISIBLE` 一段 SQL 里**——帖子流、搜索、TA的主页、详情、点赞 / 评论 / 分享的前置判断、主页发帖量都拼它，分两份迟早出现「列表里没有、按 id 却打得开」。**四层门**（V4规划 D1，`SocialGateService`）：看（帖子流 / 详情 / 评论 / 主页）要**已验手机号**（`hasVerifiedPhone`）；发帖 / 改帖 / 评论 / 点赞 / 关注 / 设置 / 不让TA看 / 上传要**已实名**；发帖（含修改）/ 评论 / 点赞各挂一个处置能力域（auth 的 `SanctionScope` 新增 `COMMUNITY_POST=4` / `COMMUNITY_COMMENT=5` / `COMMUNITY_LIKE=6`），闸门在写入事务里取当前读 + 父行锁。⚠️ **蕴含关系只写在 `SanctionScope.implying` 一处**（`COMMUNITY` 蕴含三个细分域、`ALL` 蕴含一切），闸门的快照读（`findBlocking`）与当前读（`selectBlockingForShare`，改成 `<foreach>`）两份查询都从这里取集合——V32 时 `COMMUNITY` 是空转的，自本批起生效。**取消点赞 / 取关 / 删自己的内容不挂闸门**。**计数**：点赞 / 关注靠唯一键防重、按影响行数 ±1；删评论是 CAS、同时删同一条只减一次；主页的发帖量（**只数看的人看得到的**，否则隐藏帖从数字上露出来）/ 粉丝量 / 关注量现算。⚠️ **同一个人的点赞 / 关注 / 不让TA看按人上锁**（`lock:social:volunteer:`，锁在事务外）——`SocialConcurrencyTest` 当场撞出的死锁：同一个人连点「赞 / 取消」时，取消删掉那一行还没提交，两个点赞的 INSERT 都在它上面等 S 锁，取消一提交两个 S 同时拿到、再互等插入意向锁（与积分账本「多个 loser 持 S 再抢 X」同形）；唯一键防得住重复、防不住这个，不同人的键不同不受影响。**最热**（D6，`HotRankService`）：Redis 小时桶 `social:hot:yyyyMMddHH`（查看 1 / 点赞 3 / 评论 5 / 分享 4，`hengde.social.*` 可配），本小时 + 上一小时 ×（本小时剩余比例）；**热度不是账**，Redis 出任何问题只打 WARN、「最热」退回按时间，绝不让一次点赞因 Redis 失败。**官方帖**（`/a/social/official-posts`，`social:official`；删别的部门的帖与评论要 `social:official-all`，默认给宣传部）：部门取后台账号 `department` 快照，官方身份的评论只能落在官方帖下。**不露实名**：社区出参只有昵称 + 头像（auth 新增只取这几列的 `VolunteerQueryService.listSocialCardsByIds`），没设昵称显示「志愿者」+ 编号后 4 位。**视频直传**（Q11）：common 的 `FileStorageService.presignPut`（新增 `PresignedUpload`，火山 / 阿里云两家实现，Content-Type 与公共读 ACL 头参与签名、火山连 Content-Length 一起签）按 mp4 / mov 与 ≤100MB 签限时 PUT，发帖时核对 URL 在 `social-video/` 下。⚠️ **真实对象存储上的直传没有端到端验证过**，用例只跑到存储未启用时的占位地址。上传端点在 api：`POST /v/files/social-image`、`/v/files/social-video/presign`、`/a/files/social-video/presign`，后台通用上传新增 dir `social`。2 个权限点（共 72）。
 

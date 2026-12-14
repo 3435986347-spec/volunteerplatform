@@ -9,6 +9,10 @@
 
 ## 现行要点
 
+- 新兑换单固化虚拟商品标记、二维码、赞助企业编号。商品和指定券双向校验，纯现金规格不展示积分券，适用券不截在前 200 张。订单积分与运费合计检查溢出。下架的评价仍占原订单评价名额。
+- 运单不能删空，核对和删除按所属运单串行。合格物资变化触发证书重算。轨迹查询失败保留旧数据并标记过期，晚到结果不能覆盖签收。超出追踪期限单独停止轮询，不标记为查询失败。重复规格编号和空列表元素须返回参数错误。
+- 结对目标变更重算状态，已到账的登记不能自行撤回。众筹对外按可捐时间筛选和展示，未开始为 3，过期为 2。发票替换须同时比对旧对象键。
+
 - 兑换：下单即扣分、占库存、占卷；**默认不审核**（`hengde.donate.mall.order-review=false`）——纯积分的单下单即成功、有现金的付款即成功，成功的单只能协会取消。
 - 领取方式按商品设置（V95）；「老商品」的判定只在 `MallGoodsService.deliveryConfigured`；虚拟商品的兑换二维码只在本人兑换详情里给，商品页不下发。
 - 志愿者端商品列表由 `MallGoodsService.listForVolunteer` 接收 `category=physical|virtual` 与 `sort=default|pointsAsc|pointsDesc`，固定 SQL 分支按有效规格最低积分排序；`MallGoodsVO.redeemedCount` 由整页批量统计待领取、已发货与已领取订单。`MallReviewService.listAll` 只列正常展示评价；公开兑换记录含商品 id 与实扣积分用于跳转和展示，仍不含订单号、取货码与审核信息。
@@ -24,6 +28,8 @@
 - 捐款：两本账（认捐 / 到账）；退款先改账、提交后再原路退；发票文件放私有存储。
 
 ## 按批次的记录
+
+**2026-12-14 · 缺陷修复**　D01–D10、D12–D18、D20–D23、T03/T05/T08。补齐券、物资、心愿、结对、捐赠与发票的状态复核。已发布捐书活动仍需完整收件信息，空白快递字段归为空值。涉及现金的退单不能提前告知已退款。`MallImmediateOrderTest`、`MallPickupAndReviewTest`、`DonateTrackServiceTest` 覆盖兑换、评价和旧轨迹。全量测试发现超期停查与查询失败共用更新时漏写完成标志，已分开执行。补测签收后的迟到查询与失败通知不能覆盖签收结果。
 
 **微心愿死锁（2026-10-31，全量回归撞出）**：`WishService.realize` 在 `countUnsettledForShare` 里按 `(biz_type, biz_id)` 走 `idx_biz_status` 加共享锁，是先二级索引后主键；`DonateShipmentService.cancel`、到货、核对按主键 UPDATE、改 status 时才锁这条二级索引，是先主键后二级索引，赛跑时互等，取消方报 1213。`countLiveGoodsForShare` 同一形状。
 改成先普通读取 id（`selectIdsByBiz`），再 `FORCE INDEX (PRIMARY)` 按主键当前读，二级索引上不再有共享锁。间隙锁原本挡的「并发插入新运单 / 物资」改由认领行的排他锁挡：`realize`、`revokeClaim`、`cancelClaim`、`registerShipment`、`addItem` 都先锁它，所以这几个方法**开事务后第一条读必须是锁认领行**，否则读视图早于别人的提交，取 id 会漏。用例 `WishConcurrencyTest.unsettledChecks_lockPrimaryKeysOnly` 直接查 `performance_schema.data_locks`，走回二级索引必红。

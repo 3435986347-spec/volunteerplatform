@@ -9,6 +9,8 @@
 
 ## 现行要点
 
+- 赞助品有效兑换数和商品页一致，只统计未删除且状态为 1、3、6 的订单。新建赞助商品时先在事务内锁定并复核企业状态，暂停或删除企业时一并下架。
+
 - `/e/**` 过 `EnterpriseAccountGate`：暂停 / 删除即踢出，待审核 / 驳回只放行资料与上传。
 - 企业名称 / 信用代码 / 负责人只在待审核或驳回时可改，条件写在 UPDATE 的 WHERE 里。
 - 企业暂停 / 删除在同一事务里整批置 `mall_goods.sponsor_suspended`；扣库存的 `UPDATE … JOIN` 带这个条件。
@@ -16,6 +18,8 @@
 - 赞助商评价资格只认兑换单，一单一评靠生成列唯一键；屏蔽 ≠ 删除。
 
 ## 按批次的记录
+
+**2026-12-14 · 缺陷修复**　D11、D19。汇总曾包含待支付、驳回和取消订单，发布也可能晚于企业暂停。统一统计条件，协调发布和暂停事务。
 
 **V4 爱心企业批·账号段已完成（V77，2026-09-17）**：Row 15 / Row 49，V4规划 D5。依赖 common / auth / donate（商品段起用；经 donate → activity 传递引入 redisson starter，测试需 Redis）。`enterprise_account` 一张表（企业名称 / 信用代码 / 头像 / 介绍 / 地址 / 对外电话 / 项目负责人 / 负责人手机号密文 + 哈希 / 登录账号 / BCrypt 密码 / 状态 0 待审核 1 正常 2 驳回 3 暂停 / 来源 1 自助 2 后台代建 / 审核与暂停留痕）；登录账号与信用代码在未删除的账号里唯一（生成列唯一键，删除即释放；账号不区分大小写）。**第三套登录态** auth 的 `StpEnterpriseUtil`（type=enterprise），api 启动时 `SaManager.putStpLogic`（管理端那一课），`/e/**` 在 `SaTokenConfigure` 里查登录后交给 **api 的 `EnterpriseAccountGate` 按当前状态放行**（见「Sa-Token 路由鉴权白名单」）——暂停 / 删除当场踢出（后台动作也会 `logout(id)`，但承重的是闸门：旧 token 的下一次请求就 403），**放行清单显式**，新加的企业端接口默认要审核通过。**注册**（`EnterpriseAuthService`）：负责人手机验证码（`SmsScene.ENTERPRISE_REGISTER`）；**格式与唯一性先查完、最后才核验证码**（核验成功即作废）；信用代码 hutool `CreditCodeUtil` 校验位（Q4 不调第三方）；头像只收本系统传到 `enterprise/` 下的（企业端 `POST /e/files/image`，**注册不收文件、不开匿名上传**）；落待审核。**登录**：待审核 / 驳回能登录（只能补资料、重提），暂停不能；防爆破复用 `LoginProtectionService`（企业独立前缀，按小写账号）。找回密码要账号 + 负责人手机号 + 验证码（一个手机号可能管几家企业），改密后踢掉全部登录。**资料**（`EnterpriseAccountService`）：头像 / 介绍 / 地址 / 对外电话随时可改，**企业名称 / 信用代码 / 项目负责人只在待审核或驳回时可改——条件写在 UPDATE 的 WHERE 里**（方法开头读一次状态挡不住「刚被审核通过」那一下）。**后台**（`EnterpriseAdminService`，`enterprise:manage` / `enterprise:audit` / `enterprise:export`，导出含负责人手机号单拆；共 89）：列表（待审核队列先交的在前，关键词或负责人完整手机号）/ 详情 / 导出 ≤20000 / 代建（直接正常）/ 通过 / 驳回 / 暂停 / 恢复 / 删除，全是 CAS、输家报「当前：xx」。**志愿者端** `/v/enterprise/enterprises` 只列正常的，出参没有信用代码、负责人、账号（反射钉住）。⚠️ 测试侧两个坑：Sa-Token 1.43 服务层用例里成功登录要 `SaTokenContextMockUtil.setMockContext()`；迁移第一版给账号与信用代码用 `ascii` 字符集，后台 `LIKE` 报 `Illegal mix of collations`，改回 utf8mb4。测试：`EnterpriseAccountTest` 6、`EnterpriseConcurrencyTest` 3（**必跑**：8 份同账号注册只成一份 / 通过驳回同时点只成一个且输家说对状态 / 裸 JDBC 事务把状态改正常不提交、改名必须等并被拒）+ 1 条 `@Tag("stress")`（40 份注册含抢账号 + 4 个管理员乱序通过驳回暂停恢复删除 + 企业改资料重提 600 次，断言未删除账号不撞账号、状态与留痕一致、报成功的注册一一落库、零异常）、api 的 `EnterpriseAccountGateTest`（闸门判定表）与 `EnterpriseApiFlowTest`（**必跑**：三套 token 三个方向互不通用、暂停后旧 token 403 再登录被拒恢复可登、三个权限点各管各的、导出 xlsx、删除即踢出）。十五处变异均已验证必红（clean 构建）：先核验证码再查格式 / 信用代码不校验校验位 / 暂停的也能登录 / 闸门对未审核放行整个 `/e/**` / 闸门不挡暂停 / `/e/**` 不过闸门 / 审核后仍能改身份 / **身份限制改成方法开头读一次状态**（只有裸 JDBC 那条确定性用例红）/ 通过的 CAS 不带待审核 / 志愿者端列出没审核的 / 公开主页长出信用代码 / 登录失败不计数 / 找回密码只认手机号 / 导出挂在管理权上 / 删除不释放账号。⚠️ 变异脚本曾把 enterprise 模块里的改动只重装了 api 模块，变异「存活」是假的——**`runmut` 装的必须是被改文件所在的模块**。
 
