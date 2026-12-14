@@ -9,12 +9,16 @@
 
 ## 现行要点
 
+- Row 79 汇总从 SocialStatsService 分别获取帖子和举报统计。帖子总量含官方与企业，发帖人数和违规人数只按志愿者去重。举报合并社区举报与用户主动投诉的私聊工单，举报人跨来源去重。
+
 - 每个指标的口径都调 owner 域的只读 service，data 不碰外域表；**系统里不记的东西给 null 不给 0**。
 - 「修建书屋数」＝收到过捐书物资的受赠单位数（协会答复五 乙-6）。
 - 投诉按类别进部门（`hengde.data.complaint.routes.*`，须与账号上的部门一字不差）；工单在谁手上谁看；状态迁移 CAS 带「读到时的部门」；输家的报错在事务结束后重读再拼。
 - 模块的权限常量类必须叫 `PermissionCode`（契约脚本按文件名收集）。
 
 ## 按批次的记录
+
+**2026-12-14 · 接口耗时**　DashboardService 取社区部分从 12 次数据库查询收为 2 次。查询仍在社区模块，报表沿用原字段和处罚汇总方式。
 
 **已完成（M4，数据看板）**：跨域只读聚合。`DashboardService.overview()`→`DashboardVO`（注册志愿者数/活动场次/总服务时长[时+分]/参与人次/管理团队数/分队数）；控制器 `AdminDashboardController` `GET /a/data/dashboard` + `VolunteerDashboardController` `GET /v/data/dashboard`（两端**共用同一服务、同一组数字**，**均仅需登录**——纯聚合数字不挂权限点；`data:dashboard`[V2 已 seed] 仅作前端「数据看板」菜单可见性，不强制于接口，与 url 文档「需登录」一致）。各指标语义收在 owner 域只读 service、data 只调不碰外域表：auth `VolunteerQueryService.countRegistered`(register_time 非空)/`countManagers`(manager_flag=1 且已实名+status 正常，对齐 `isActiveManager`)、activity `ActivityStatsService`、organization `SquadQueryService.count`。**待办计数不入看板**：概览 7 张待办卡走各自<b>权限受控</b>列表端点 `size=1` 取 total（只有缺的「待审报名」补了全局接口），避免把待审数泄给无权访问该队列的账号。测试 `DashboardServiceTest` 1/1（增量断言，含禁用 manager/游客 manager/草稿活动签到的负向）。
 
