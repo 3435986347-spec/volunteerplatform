@@ -9,6 +9,8 @@
 
 ## 现行要点
 
+- 相册同一批经校验、去重的照片按提交顺序在批次事务中一次写入，最多 50 张。批次页按未删照片同时计算剩余张数、取每批最早 9 张预览。证书渲染的活动侧信息由一条查询取得，只接受指定活动、场次、志愿者的已确认且未删除考勤。
+
 - 活动编辑、删除、取消和负责人调整在活动行上串行，报名和签到等参与操作先共享读活动。已有考勤或待审补录时不能重建场次。移除负责人须重新核对场次余量，重新指派复用原关系。已结算考勤不能在现场覆盖，历史活动补录只记时长，改分申请与审核都拒绝。
 - `ActivityAttendanceMapper.countConfirmedActivities` 按已确认、未删除的考勤去重活动。我的活动同时列出待审与通过的场次，紧急电话按身份提供，确认到家资格由服务端计算。推荐列表提供浏览次数，登录者成功读取志愿者活动详情后原子加一。报名、名单等辅助读取传 `countView=false`，不计入浏览次数。公示使用实时 `visible`。
 - 志愿者按签到场次写活动分、负责人分及留言，负责人可按本人指派关系直接评活动。可附社区图片或视频，勾选同步后由 `ActivityReviewCommunity` 在同一事务处理。后台服务记录与负责人列表分别展示两类评价。
@@ -28,6 +30,8 @@
 - 次数、时长、积分三个榜的口径收在 `ActivityRankingQueryService`。微心愿榜不在这里，见 donate 的 `DonateRankingQueryService`。honor 只排序和存快照。
 
 ## 按批次的记录
+
+**2026-12-15 · 接口补测与耗时优化**　满批次逐张 INSERT 和批次页回读所有照片在两端都出现慢请求。ActivityAlbumPhotoMapper 改为多值插入、按批次开窗取数，审核时的锁和现场计数不变。AlbumServiceTest 验证软删后的顺序和补位。ActivityAttendanceMapper 合并活动和场次展示字段，左连接分别过滤逻辑删除，保留原来的空字段处理。
 
 **2026-12-14 · 缺陷修复**　B02–B12、M01/M04/M05/M12/M14/M15/M20/M24、A03/A13/A14/A17/A18/A21。旧流程把报名当作参加次数，编辑还可能删除考勤依赖的场次。修复资格、锁顺序及活动生命周期，区分按场次参加与按活动负责。`AttendanceChangeServiceTest` 现在创建真实活动、场次，另用 `ActivityAttendanceServiceTest`、`ActivityBackfillServiceTest`、`EnrollmentServiceTest`、`VolunteerActivityQueryTest` 覆盖关键边界。
 
