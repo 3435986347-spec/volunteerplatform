@@ -40,28 +40,34 @@ public interface SocialPostMapper extends BaseMapper<SocialPost> {
             + "          OR (p.visibility = 3 AND EXISTS (SELECT 1 FROM social_follow f"
             + "                 WHERE f.follower_id = #{viewer} AND f.followee_id = p.author_id)))))";
 
+    // 无匹配时先筛正文和官方标签，命中后仍完整执行同一份可见性条件。
+    String SEARCH = "<if test='keyword != null'>(p.content LIKE CONCAT('%', #{keyword}, '%')"
+            + " OR p.official_label LIKE CONCAT('%', #{keyword}, '%')) AND </if>";
+
     String FILTERS = "<if test='tab == \"official\"'> AND p.author_type = 2</if>"
             + "<if test='tab == \"following\"'> AND p.author_type = 1 AND p.author_id IN"
             + " (SELECT f2.followee_id FROM social_follow f2 WHERE f2.follower_id = #{viewer})</if>"
             + "<if test='authorId != null'> AND p.author_type = 1 AND p.author_id = #{authorId}</if>"
-            + "<if test='keyword != null'> AND (p.content LIKE CONCAT('%', #{keyword}, '%')"
-            + " OR p.official_label LIKE CONCAT('%', #{keyword}, '%'))</if>"
             + "<if test='ids != null'> AND p.id IN <foreach collection='ids' item='i' open='(' separator=',' close=')'>#{i}</foreach></if>";
 
     /** 帖子流 / 搜索 / TA的主页：按发布时间倒序，手写分页（领域模块测试上下文没有分页拦截器）。 */
     @Select("<script>SELECT p.* FROM social_post p"
             // 关注关系可能先按作者展开再排序。只排序编号和时间，避免整表长正文进排序区。
             + "<choose><when test='tab == \"following\"'> JOIN (SELECT p.id FROM social_post p WHERE "
-            + VISIBLE + FILTERS + " ORDER BY p.create_time DESC, p.id DESC LIMIT #{offset}, #{limit}) page_ids"
+            + SEARCH + VISIBLE + FILTERS + " ORDER BY p.create_time DESC, p.id DESC LIMIT #{offset}, #{limit}) page_ids"
             + " ON page_ids.id = p.id ORDER BY p.create_time DESC, p.id DESC</when>"
-            + "<otherwise> WHERE " + VISIBLE + FILTERS
+            + "<otherwise> WHERE " + SEARCH + VISIBLE + FILTERS
             + " ORDER BY <if test='tab == \"latest\" or tab == \"official\"'>p.pinned DESC, p.pin_time DESC, </if>"
             + "p.create_time DESC, p.id DESC LIMIT #{offset}, #{limit}</otherwise></choose></script>")
     List<SocialPost> selectVisible(@Param("viewer") Long viewer, @Param("tab") String tab, @Param("authorId") Long authorId,
                                    @Param("keyword") String keyword, @Param("ids") Collection<Long> ids,
                                    @Param("offset") long offset, @Param("limit") long limit);
 
-    @Select("<script>SELECT COUNT(*) FROM social_post p WHERE " + VISIBLE + FILTERS + "</script>")
+    // V108 的 idx_post_feed 覆盖可见性列。仅普通最新流计数使用，检索和作者页保留各自的选索引空间。
+    @Select("<script>SELECT COUNT(*) FROM social_post p "
+            + "<if test='tab == \"latest\" and keyword == null and authorId == null and ids == null'>"
+            + "FORCE INDEX (idx_post_feed) </if>"
+            + "WHERE " + SEARCH + VISIBLE + FILTERS + "</script>")
     long countVisible(@Param("viewer") Long viewer, @Param("tab") String tab, @Param("authorId") Long authorId,
                       @Param("keyword") String keyword, @Param("ids") Collection<Long> ids);
 

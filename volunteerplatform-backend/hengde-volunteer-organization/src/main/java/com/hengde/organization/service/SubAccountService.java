@@ -117,9 +117,11 @@ public class SubAccountService {
     }
 
     public void resetPassword(Long id, String newPassword) {
-        AdminUser admin = getSubAccountOrThrow(id);
-        admin.setPassword(PasswordUtil.encrypt(newPassword));
-        adminUserMapper.updateById(admin);
+        getSubAccountOrThrow(id);
+        AdminUser change = new AdminUser();
+        change.setId(id);
+        change.setPassword(PasswordUtil.encrypt(newPassword));
+        adminUserMapper.updateById(change);
     }
 
     /**

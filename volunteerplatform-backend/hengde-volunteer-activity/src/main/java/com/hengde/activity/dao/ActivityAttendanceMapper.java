@@ -5,12 +5,32 @@ import com.hengde.activity.entity.ActivityAttendance;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.time.LocalDateTime;
+
 /**
  * 活动考勤/服务记录 Mapper。
  *
  * @author hengde
  */
 public interface ActivityAttendanceMapper extends BaseMapper<ActivityAttendance> {
+
+    record CertificateRow(Long attendanceId, String title, String projectName, LocalDateTime startTime,
+                          LocalDateTime endTime, Integer serviceMinutes) {
+    }
+
+    /** 只读出渲染证书必需的字段。与原来分别 selectById 相同，已删除的活动或场次不提供展示信息。 */
+    @Select("""
+            SELECT att.id AS attendanceId, a.title, s.project_name AS projectName, s.start_time AS startTime,
+                   s.end_time AS endTime, att.service_minutes AS serviceMinutes
+            FROM activity_attendance att
+            LEFT JOIN activity a ON a.id = att.activity_id AND a.is_deleted = 0
+            LEFT JOIN activity_slot s ON s.id = att.slot_id AND s.is_deleted = 0
+            WHERE att.activity_id = #{activityId} AND att.slot_id = #{slotId}
+              AND att.volunteer_id = #{volunteerId} AND att.secretary_status = #{confirmed} AND att.is_deleted = 0
+            LIMIT 1
+            """)
+    CertificateRow selectCertificateRow(@Param("activityId") Long activityId, @Param("slotId") Long slotId,
+                                         @Param("volunteerId") Long volunteerId, @Param("confirmed") int confirmed);
 
     /**
      * 统计某志愿者「已确认服务总时长」（分钟）——仅秘书部已确认(secretary_status=1)的记录计入，

@@ -117,6 +117,8 @@ public class EnterpriseAuthService {
         String key = dto.getUsername().trim().toLowerCase(Locale.ROOT);
         loginProtectionService.checkEnterpriseNotLocked(key, clientIp);
         EnterpriseAccount a = accountMapper.selectOne(Wrappers.<EnterpriseAccount>lambdaQuery()
+                .select(EnterpriseAccount::getId, EnterpriseAccount::getPassword,
+                        EnterpriseAccount::getStatus, EnterpriseAccount::getPauseReason)
                 .eq(EnterpriseAccount::getUsername, dto.getUsername().trim()));
         if (a == null || !PasswordUtil.matches(dto.getPassword(), a.getPassword())) {
             loginProtectionService.onEnterpriseLoginFailed(key, clientIp);
@@ -146,6 +148,7 @@ public class EnterpriseAuthService {
     public void resetPassword(EnterpriseDTOs.ResetPassword dto) {
         verifyCodeService.verify(dto.getPhone(), SmsScene.ENTERPRISE_PASSWORD_RESET, dto.getSmsCode());
         EnterpriseAccount a = accountMapper.selectOne(Wrappers.<EnterpriseAccount>lambdaQuery()
+                .select(EnterpriseAccount::getId)
                 .eq(EnterpriseAccount::getUsername, dto.getUsername().trim())
                 .eq(EnterpriseAccount::getLeaderPhoneHash, cryptoUtil.hashPhone(dto.getPhone())));
         if (a == null) {
@@ -155,7 +158,8 @@ public class EnterpriseAuthService {
     }
 
     public void changePassword(Long enterpriseId, EnterpriseDTOs.ChangePassword dto) {
-        EnterpriseAccount a = accountMapper.selectById(enterpriseId);
+        EnterpriseAccount a = accountMapper.selectOne(Wrappers.<EnterpriseAccount>lambdaQuery()
+                .select(EnterpriseAccount::getPassword).eq(EnterpriseAccount::getId, enterpriseId));
         if (a == null || !PasswordUtil.matches(dto.getOldPassword(), a.getPassword())) {
             throw new BusinessException("原密码不正确");
         }

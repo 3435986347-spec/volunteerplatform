@@ -94,9 +94,7 @@ public class ActivityCertificateQueryService {
         if (activityId == null || slotId == null || volunteerId == null) {
             return false;
         }
-        // 【只查存在性，不要走 findSubject】后者为了拼展示字段会再查活动与场次两张表，
-        // 而这里只需要一个是非。补发路径上每张证书都过这道闸（且 createForSlot 是所有
-        // 创建入口的必经之地），把 3 次读省成 1 次索引点查是白捡的。
+        // 补发只需检查考勤是否存在，不必关联活动和场次的展示字段。
         return attendanceMapper.selectCount(Wrappers.<ActivityAttendance>lambdaQuery()
                 .eq(ActivityAttendance::getActivityId, activityId)
                 .eq(ActivityAttendance::getSlotId, slotId)
@@ -109,21 +107,16 @@ public class ActivityCertificateQueryService {
         if (activityId == null || slotId == null || volunteerId == null) {
             return null;
         }
-        ActivityAttendance att = attendanceMapper.selectOne(Wrappers.<ActivityAttendance>lambdaQuery()
-                .eq(ActivityAttendance::getActivityId, activityId)
-                .eq(ActivityAttendance::getSlotId, slotId)
-                .eq(ActivityAttendance::getVolunteerId, volunteerId)
-                .eq(ActivityAttendance::getSecretaryStatus, SecretaryStatus.CONFIRMED)
-                .last("limit 1"));
-        return att == null ? null : toSubject(att);
+        var row = attendanceMapper.selectCertificateRow(activityId, slotId, volunteerId, SecretaryStatus.CONFIRMED);
+        return row == null ? null : new CertificateSubject(row.attendanceId(), activityId, slotId, volunteerId,
+                row.title(), row.projectName(), row.startTime(), row.endTime(), row.serviceMinutes());
     }
 
     /**
      * 仅归属信息的轻量视图，供补偿扫描做差集用。
      *
      * <p>与 {@link CertificateSubject} 的区别：<b>不带活动名/岗位名/时长</b>。
-     * 补偿扫描只需要知道「谁在哪一场」，而那些展示字段每行都要额外查两次库
-     * （活动 + 场次），扫全表时就是 N+1。真要渲染时再走 {@link #findSubject} 取一次即可。</p>
+     * 补偿扫描只需要知道「谁在哪一场」，渲染时再走 {@link #findSubject} 关联活动和场次。</p>
      */
     public record AttendanceRef(Long attendanceId, Long activityId, Long slotId, Long volunteerId) {
     }
@@ -194,16 +187,5 @@ public class ActivityCertificateQueryService {
                     s.getId(), s.getProjectName(), s.getStartTime(), s.getEndTime()));
         }
         return result;
-    }
-
-    private CertificateSubject toSubject(ActivityAttendance att) {
-        Activity a = att.getActivityId() == null ? null : activityMapper.selectById(att.getActivityId());
-        ActivitySlot s = att.getSlotId() == null ? null : slotMapper.selectById(att.getSlotId());
-        return new CertificateSubject(att.getId(), att.getActivityId(), att.getSlotId(), att.getVolunteerId(),
-                a == null ? null : a.getTitle(),
-                s == null ? null : s.getProjectName(),
-                s == null ? null : s.getStartTime(),
-                s == null ? null : s.getEndTime(),
-                att.getServiceMinutes());
     }
 }

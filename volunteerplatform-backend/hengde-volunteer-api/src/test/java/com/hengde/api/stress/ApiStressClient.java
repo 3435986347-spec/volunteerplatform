@@ -144,6 +144,11 @@ public final class ApiStressClient {
             latencies.computeIfAbsent(label, k -> new ConcurrentLinkedQueue<>()).add(ms);
             JsonNode root = parse(resp.body());
             int code = root == null || !root.has("code") ? -1 : root.get("code").asInt();
+            // 仅在本地计时任务中用 traceId 与 TraceFilter 的路由模板关联，不输出参数、令牌或响应体。
+            if (Boolean.getBoolean("latency.record")) {
+                resp.headers().firstValue("X-Trace-Id").ifPresent(id ->
+                        System.out.printf("API_RESULT %s http=%d code=%d ms=%d%n", id, resp.statusCode(), code, ms));
+            }
             String msg = root == null || !root.has("message") ? resp.body() : root.get("message").asText();
             JsonNode data = root == null ? null : root.get("data");
             Resp r = new Resp(resp.statusCode(), code, data, msg, ms);

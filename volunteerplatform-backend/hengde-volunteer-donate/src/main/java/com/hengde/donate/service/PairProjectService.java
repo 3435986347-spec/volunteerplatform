@@ -278,7 +278,9 @@ public class PairProjectService {
 
     /** 志愿者看活动动态：一律公开，草稿项目等于不存在。 */
     public PageResult<PairVOs.PairUpdate> updatesForVolunteer(Long projectId, PageQuery query) {
-        DonatePairProject p = projectId == null ? null : projectMapper.selectById(projectId);
+        DonatePairProject p = projectId == null ? null : projectMapper.selectOne(Wrappers.<DonatePairProject>lambdaQuery()
+                .select(DonatePairProject::getId, DonatePairProject::getStatus)
+                .eq(DonatePairProject::getId, projectId));
         if (p == null || Objects.equals(p.getStatus(), PairFlow.PROJECT_DRAFT)) {
             throw new BusinessException("项目不存在");
         }
@@ -286,11 +288,17 @@ public class PairProjectService {
     }
 
     public PageResult<PairVOs.PairUpdate> updatesFor(Long projectId, PageQuery query) {
-        IPage<DonatePairUpdate> page = updateMapper.selectPage(query.toPage(), Wrappers.<DonatePairUpdate>lambdaQuery()
+        int page = query.getPage(), size = query.getSize();
+        List<DonatePairUpdate> rows = updateMapper.selectList(Wrappers.<DonatePairUpdate>lambdaQuery()
                 .eq(DonatePairUpdate::getProjectId, projectId)
                 .orderByDesc(DonatePairUpdate::getHappenTime)
-                .orderByDesc(DonatePairUpdate::getId));
-        return PageResult.of(page.convert(u -> {
+                .orderByDesc(DonatePairUpdate::getId)
+                .last("LIMIT " + (long) (page - 1) * size + ", " + size));
+        // 首屏不足一页时返回行数就是总数，翻页（包括空页）仍按原条件计数。
+        long total = page == 1 && rows.size() < size ? rows.size()
+                : updateMapper.selectCount(Wrappers.<DonatePairUpdate>lambdaQuery()
+                        .eq(DonatePairUpdate::getProjectId, projectId));
+        List<PairVOs.PairUpdate> records = rows.stream().map(u -> {
             PairVOs.PairUpdate vo = new PairVOs.PairUpdate();
             vo.setId(u.getId());
             vo.setProjectId(u.getProjectId());
@@ -301,7 +309,8 @@ public class PairProjectService {
             vo.setHappenTime(u.getHappenTime());
             vo.setCreateTime(u.getCreateTime());
             return vo;
-        }));
+        }).toList();
+        return PageResult.of(records, total, page, size);
     }
 
     // ================= 受助方来信 =================

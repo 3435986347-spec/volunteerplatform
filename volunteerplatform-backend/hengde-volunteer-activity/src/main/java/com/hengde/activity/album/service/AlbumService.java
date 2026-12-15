@@ -70,6 +70,7 @@ public class AlbumService {
 
     public static final String UPLOAD_DIR = "album";
     public static final int MAX_PHOTOS_PER_BATCH = 50;
+    private static final int BATCH_PREVIEW_SIZE = 9;
     public static final int UPLOADER_VOLUNTEER = 1;
     public static final int UPLOADER_ADMIN = 2;
     public static final int POINTS_PENDING = 0;
@@ -441,15 +442,7 @@ public class AlbumService {
             b.setPointsStatus(pointsStatus);
             b.setCreateTime(now);
             batchMapper.insert(b);
-            for (String url : urls) {
-                ActivityAlbumPhoto p = new ActivityAlbumPhoto();
-                p.setAlbumId(album.getId());
-                p.setBatchId(b.getId());
-                p.setUploaderType(uploaderType);
-                p.setUploaderId(uploaderId);
-                p.setUrl(url);
-                photoMapper.insert(p);
-            }
+            photoMapper.insertPhotos(b, urls);
             return b.getId();
         });
     }
@@ -538,14 +531,11 @@ public class AlbumService {
         Map<Long, String> titles = new HashMap<>();
         if (!rows.isEmpty()) {
             List<Long> ids = rows.stream().map(ActivityAlbumBatch::getId).toList();
-            photoMapper.selectBatchRemaining(ids).forEach(m -> remaining.put(((Number) m.get("batchId")).longValue(), ((Number) m.get("cnt")).longValue()));
-            photoMapper.selectList(Wrappers.<ActivityAlbumPhoto>lambdaQuery().in(ActivityAlbumPhoto::getBatchId, ids).orderByAsc(ActivityAlbumPhoto::getId))
-                    .forEach(p -> {
-                        List<String> l = previews.computeIfAbsent(p.getBatchId(), k -> new ArrayList<>());
-                        if (l.size() < 9) {
-                            l.add(p.getUrl());
-                        }
-                    });
+            photoMapper.selectBatchPreviews(ids, BATCH_PREVIEW_SIZE).forEach(photo -> {
+                Long batchId = ((Number) photo.get("batchId")).longValue();
+                remaining.put(batchId, ((Number) photo.get("cnt")).longValue());
+                previews.computeIfAbsent(batchId, key -> new ArrayList<>()).add((String) photo.get("url"));
+            });
             albumMapper.selectBatchIds(rows.stream().map(ActivityAlbumBatch::getAlbumId).distinct().toList())
                     .forEach(a -> titles.put(a.getId(), a.getTitle()));
         }

@@ -87,10 +87,17 @@ public class HotRankService {
         try {
             double carry = 1.0 - now.getMinute() / 60.0;
             Map<Long, Double> scores = new HashMap<>();
-            for (ScoredEntry<Long> e : bucket(now).entryRangeReversed(0, limit - 1)) {
+            // 同一时刻确定两个小时桶。批量读取，任一失败仍由外层整体回退到时间排序。
+            var batch = redissonClient.createBatch();
+            var current = batch.<Long>getScoredSortedSet(bucketKey(now), LongCodec.INSTANCE)
+                    .entryRangeReversedAsync(0, limit - 1);
+            var previous = batch.<Long>getScoredSortedSet(bucketKey(now.minusHours(1)), LongCodec.INSTANCE)
+                    .entryRangeReversedAsync(0, limit - 1);
+            batch.execute();
+            for (ScoredEntry<Long> e : current.toCompletableFuture().join()) {
                 scores.merge(e.getValue(), e.getScore(), Double::sum);
             }
-            for (ScoredEntry<Long> e : bucket(now.minusHours(1)).entryRangeReversed(0, limit - 1)) {
+            for (ScoredEntry<Long> e : previous.toCompletableFuture().join()) {
                 scores.merge(e.getValue(), e.getScore() * carry, Double::sum);
             }
             List<Map.Entry<Long, Double>> ranked = new ArrayList<>(scores.entrySet());
@@ -105,6 +112,10 @@ public class HotRankService {
     }
 
     private RScoredSortedSet<Long> bucket(LocalDateTime at) {
-        return redissonClient.getScoredSortedSet(KEY_PREFIX + HOUR.format(at), LongCodec.INSTANCE);
+        return redissonClient.getScoredSortedSet(bucketKey(at), LongCodec.INSTANCE);
+    }
+
+    private static String bucketKey(LocalDateTime at) {
+        return KEY_PREFIX + HOUR.format(at);
     }
 }

@@ -307,7 +307,10 @@ public class VolunteerAuthService {
 
     private Volunteer selectByPhoneHash(String phoneHash) {
         List<Volunteer> matches = new ArrayList<>(volunteerMapper.selectList(
-                Wrappers.<Volunteer>lambdaQuery().eq(Volunteer::getPhoneHash, phoneHash)));
+                Wrappers.<Volunteer>lambdaQuery()
+                        .select(Volunteer::getId, Volunteer::getStatus, Volunteer::getPassword,
+                                Volunteer::getRegisterTime, Volunteer::getDeactivateEffectiveTime)
+                        .eq(Volunteer::getPhoneHash, phoneHash)));
         // 这个号的持有者若已过注销冷静期，当场落定并把他剔出去（协会 2026-09-16：注销后手机号释放）——
         // 否则同号重新登录建号 / 找回密码会查到一个「已注销」的人。就地处理已经查出来的行，登录路径不多一次查询
         matches.removeIf(deactivationService::finalizeIfDue);
@@ -345,7 +348,9 @@ public class VolunteerAuthService {
      * 账号须已绑定手机号（密码登录靠手机号定位）；已有密码时必须校验原密码，首次直接设。
      */
     public void setOrChangePassword(long volunteerId, String oldPassword, String newPassword) {
-        Volunteer volunteer = volunteerMapper.selectById(volunteerId);
+        Volunteer volunteer = volunteerMapper.selectOne(Wrappers.<Volunteer>lambdaQuery()
+                .select(Volunteer::getId, Volunteer::getPhoneHash, Volunteer::getPassword)
+                .eq(Volunteer::getId, volunteerId));
         if (volunteer == null) {
             throw new BusinessException("登录态异常，请重新登录");
         }
@@ -356,8 +361,7 @@ public class VolunteerAuthService {
                 && (!StringUtils.hasText(oldPassword) || !PasswordUtil.matches(oldPassword, volunteer.getPassword()))) {
             throw new BusinessException("原密码错误");
         }
-        volunteer.setPassword(PasswordUtil.encrypt(newPassword));
-        volunteerMapper.updateById(volunteer);
+        updatePassword(volunteer.getId(), newPassword);
     }
 
     /**
@@ -372,8 +376,15 @@ public class VolunteerAuthService {
         }
         // 找回密码不是登录：不打断冷静期中的注销（只有真的登录进来才算「如登录则自动打断」）
         ensureLoginable(volunteer, false);
-        volunteer.setPassword(PasswordUtil.encrypt(newPassword));
-        volunteerMapper.updateById(volunteer);
+        updatePassword(volunteer.getId(), newPassword);
+    }
+
+    // 只写密码，避免将查号时的资料和注销状态再次写回。
+    private void updatePassword(Long id, String newPassword) {
+        Volunteer change = new Volunteer();
+        change.setId(id);
+        change.setPassword(PasswordUtil.encrypt(newPassword));
+        volunteerMapper.updateById(change);
     }
 
     /**

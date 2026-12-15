@@ -136,6 +136,8 @@ class SocialCoreTest extends SocialTestSupport {
     void visibilityMatrix_followsAndBlocks() {
         Long a = member();
         Long b = member();
+        // 每页只取一条，强制走最新流的总数查询；测试库里可能已有其他作者的帖子。
+        long initial = postService.feed(b, "latest", null, page(1)).getTotal();
         Long open = postService.publish(a, withVisibility("公开", SocialCodes.VISIBLE_ALL));
         Long hidden = postService.publish(a, withVisibility("隐藏", SocialCodes.VISIBLE_SELF));
         Long myFollowing = postService.publish(a, withVisibility("我关注的人可看", SocialCodes.VISIBLE_MY_FOLLOWING));
@@ -144,17 +146,20 @@ class SocialCoreTest extends SocialTestSupport {
 
         assertEquals(all, visibleOf(a, a), "自己全看得到");
         assertEquals(Set.of(open), visibleOf(b, a), "陌生人只看得到公开的");
+        assertEquals(initial + 1, postService.feed(b, "latest", null, page(1)).getTotal());
         assertMessage("无权查看", () -> postService.detail(b, hidden));
 
         userService.follow(a, b);   // a 关注了 b → b 在 a 的「我关注的人」里
         assertEquals(Set.of(open, myFollowing), visibleOf(b, a));
         userService.follow(b, a);   // b 关注了 a → b 也是 a 的粉丝
         assertEquals(Set.of(open, myFollowing, myFollowers), visibleOf(b, a));
+        assertEquals(initial + 3, postService.feed(b, "latest", null, page(1)).getTotal());
         assertEquals(3, userService.profile(b, a).getPostCount(), "发帖量只数看得到的");
         assertEquals(4, userService.profile(a, a).getPostCount());
 
         userService.block(a, b);    // 不让 b 看
         assertEquals(Set.of(), visibleOf(b, a), "不让TA看：一条都看不到");
+        assertEquals(initial, postService.feed(b, "latest", null, page(1)).getTotal());
         assertMessage("无权查看", () -> interactionService.like(b, open));
         assertMessage("无权查看", () -> commentService.comment(b, open, commentOf("看不到也评不了", null)));
         userService.unblock(a, b);

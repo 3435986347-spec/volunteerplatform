@@ -59,7 +59,9 @@ public class AdminAuthService {
     public String login(AdminLoginDTO dto, String clientIp) {
         loginProtectionService.checkNotLocked(dto.getUsername(), clientIp);
         AdminUser admin = adminUserMapper.selectOne(
-                Wrappers.<AdminUser>lambdaQuery().eq(AdminUser::getUsername, dto.getUsername()));
+                Wrappers.<AdminUser>lambdaQuery()
+                        .select(AdminUser::getId, AdminUser::getPassword, AdminUser::getStatus)
+                        .eq(AdminUser::getUsername, dto.getUsername()));
         if (admin == null || !PasswordUtil.matches(dto.getPassword(), admin.getPassword())) {
             // 凭据错误才计失败；禁用账号不计（口令正确，不属爆破信号）
             loginProtectionService.onLoginFailed(dto.getUsername(), clientIp);
@@ -71,8 +73,11 @@ public class AdminAuthService {
         loginProtectionService.onLoginSucceeded(dto.getUsername());
         StpAdminUtil.login(admin.getId());
 
-        admin.setLastLoginTime(LocalDateTime.now());
-        adminUserMapper.updateById(admin);
+        // 校验密码期间账号可能已被其他请求修改，登录仅写登录时间。
+        AdminUser login = new AdminUser();
+        login.setId(admin.getId());
+        login.setLastLoginTime(LocalDateTime.now());
+        adminUserMapper.updateById(login);
         return StpAdminUtil.getTokenValue();
     }
 
@@ -84,7 +89,7 @@ public class AdminAuthService {
      */
     public void sendResetSmsCode(String phone, String clientIp) {
         AdminUser admin = adminUserMapper.selectOne(
-                Wrappers.<AdminUser>lambdaQuery().eq(AdminUser::getPhone, phone));
+                Wrappers.<AdminUser>lambdaQuery().select(AdminUser::getId).eq(AdminUser::getPhone, phone));
         if (admin == null) {
             throw new BusinessException("该手机号未绑定后台账号");
         }
@@ -97,7 +102,7 @@ public class AdminAuthService {
     public void resetPassword(AdminResetPasswordDTO dto) {
         verifyCodeService.verify(dto.getPhone(), SmsScene.RESET_PASSWORD, dto.getSmsCode());
         AdminUser admin = adminUserMapper.selectOne(
-                Wrappers.<AdminUser>lambdaQuery().eq(AdminUser::getPhone, dto.getPhone()));
+                Wrappers.<AdminUser>lambdaQuery().select(AdminUser::getId).eq(AdminUser::getPhone, dto.getPhone()));
         if (admin == null) {
             throw new BusinessException("该手机号未绑定后台账号");
         }
@@ -110,7 +115,8 @@ public class AdminAuthService {
      */
     public void changePassword(AdminChangePasswordDTO dto) {
         long adminId = StpAdminUtil.getLoginIdAsLong();
-        AdminUser admin = adminUserMapper.selectById(adminId);
+        AdminUser admin = adminUserMapper.selectOne(Wrappers.<AdminUser>lambdaQuery()
+                .select(AdminUser::getId, AdminUser::getPassword).eq(AdminUser::getId, adminId));
         if (admin == null || !PasswordUtil.matches(dto.getOldPassword(), admin.getPassword())) {
             throw new BusinessException("原密码错误");
         }

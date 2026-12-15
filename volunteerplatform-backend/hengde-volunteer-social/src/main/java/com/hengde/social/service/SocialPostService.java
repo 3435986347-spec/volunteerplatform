@@ -361,7 +361,11 @@ public class SocialPostService implements ActivityReviewCommunity {
         Map<Long, SocialVOs.Author> authors = cardService.volunteers(volunteerAuthors);
         Map<Long, SocialUserSetting> settings = new HashMap<>();
         if (!volunteerAuthors.isEmpty()) {
-            settingMapper.selectBatchIds(volunteerAuthors).forEach(s -> settings.put(s.getVolunteerId(), s));
+            settingMapper.selectList(Wrappers.<SocialUserSetting>lambdaQuery()
+                            .select(SocialUserSetting::getVolunteerId, SocialUserSetting::getForbidComment,
+                                    SocialUserSetting::getForbidLike)
+                            .in(SocialUserSetting::getVolunteerId, volunteerAuthors))
+                    .forEach(s -> settings.put(s.getVolunteerId(), s));
         }
         Set<Long> liked = viewer == null ? Set.of()
                 : new HashSet<>(likeMapper.selectLikedPostIds(viewer, posts.stream().map(SocialPost::getId).toList()));

@@ -144,13 +144,15 @@ class AlbumServiceTest extends AlbumTestSupport {
         assertEquals(second.getPhotoUrls().get(1), vo.getCoverUrl(), "封面是最新一张");
         List<AlbumVOs.Batch> records = albumService.batches(albumId, page(10)).getRecords();
         assertEquals(List.of(b2, b1), records.stream().map(AlbumVOs.Batch::getId).toList());
-        assertEquals(9, records.get(1).getPreviewUrls().size(), "预览最多 9 张");
+        assertEquals(first.getPhotoUrls().subList(0, 9), records.get(1).getPreviewUrls(), "预览按上传顺序取前 9 张");
         assertTrue(records.get(1).getUploaderName().startsWith("相册志愿者"));
 
         Long photoId = jdbc.queryForObject("SELECT id FROM activity_album_photo WHERE batch_id = ? ORDER BY id LIMIT 1", Long.class, b1);
         albumService.deletePhoto(ADMIN, photoId);
         assertMessage("照片不存在", () -> albumService.deletePhoto(ADMIN, photoId));
-        assertEquals(11, albumService.batches(albumId, page(10)).getRecords().get(1).getRemainingCount());
+        var remaining = albumService.batches(albumId, page(10)).getRecords().get(1);
+        assertEquals(11, remaining.getRemainingCount());
+        assertEquals(first.getPhotoUrls().subList(1, 10), remaining.getPreviewUrls(), "删除后下一张补位");
         assertEquals(13, albumService.downloadList(albumId).size());
         assertTrue(albumService.downloadList(albumId).get(0).get("filename").endsWith("_1.jpg"));
 

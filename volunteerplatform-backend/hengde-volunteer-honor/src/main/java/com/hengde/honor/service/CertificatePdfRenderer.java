@@ -52,6 +52,17 @@ public class CertificatePdfRenderer {
     /** 字体只解析一次；缺文件或文件坏了就让应用启动失败，好过等志愿者点开证书才发现 */
     private final FontProgram fontProgram = loadFont();
 
+    /** 在首次请求前加载排版和字形子集化代码，不读取协会样本，不产生可下载的证书。 */
+    public void warmUp() {
+        try (var pdf = new PdfDocument(new PdfWriter(java.io.OutputStream.nullOutputStream()));
+             var doc = new Document(pdf)) {
+            PdfFont font = certificateFont();
+            doc.setFont(font);
+            doc.add(line("字体预热", BODY_SIZE));
+            doc.add(certNoLine("0123456789", font));
+        }
+    }
+
     /**
      * 渲染所需的内容，全部由调用方查好后传入，避免本类反向依赖各领域服务。
      *
